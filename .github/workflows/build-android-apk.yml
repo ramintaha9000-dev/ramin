@@ -3,7 +3,7 @@ name: Build Android Debug APK
 on:
   push:
     branches:
-      - android-apk
+      - main
   workflow_dispatch:
 
 jobs:
