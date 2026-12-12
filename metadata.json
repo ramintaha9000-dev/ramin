@@ -1,0 +1,10 @@
+{
+  "name": "فاکتورخوان گویا",
+  "description": "برنامه اندرویدی فاکتورخوان گویا با تشخیص متن فارسی آفلاین و خواندن صوتی — com.invoicevoice.reader",
+  "requestFramePermissions": [
+    "camera"
+  ],
+  "majorCapabilities": [
+    "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
+  ]
+}
