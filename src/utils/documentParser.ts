@@ -38,22 +38,46 @@ export interface ParsedInvoiceItem {
   rawLine: string;
 }
 
-export interface ParsedInvoiceTotal {
+export interface ParsedInvoiceSummaryField {
+  label: string;
   amount: number;
   currency: 'تومان' | 'ریال';
   confidence: number;
   box: BoundingBoxPct;
   speechText: string;
-  rawLine: string;
 }
 
-export interface ParsedInvoiceResult {
+export interface ParsedParagraph {
+  id: string;
+  index: number;
+  text: string;
+  sentences: string[];
+  box: BoundingBoxPct;
+  confidence: number;
+  hasPersian: boolean;
+  hasEnglish: boolean;
+}
+
+export type DocumentKind = 'invoice' | 'text';
+
+export interface ParsedDocumentResult {
+  documentType: DocumentKind;
+  hasText: boolean;
   isClear: boolean;
+  isLikelyHandwritten: boolean;
+  averageConfidence: number;
+  qualityWarning: string | null;
   unclearReason: string | null;
   currency: 'تومان' | 'ریال';
+  // Invoice fields
   items: ParsedInvoiceItem[];
-  grandTotal: ParsedInvoiceTotal | null;
-  rawTextPreview: string;
+  discount: ParsedInvoiceSummaryField | null;
+  tax: ParsedInvoiceSummaryField | null;
+  grandTotal: ParsedInvoiceSummaryField | null;
+  // General document fields
+  paragraphs: ParsedParagraph[];
+  fullSentences: string[];
+  fullText: string;
 }
 
 interface RowCluster {
@@ -124,6 +148,25 @@ const TOTAL_KEYWORDS = [
   'خالص پرداختی',
 ];
 
+const DISCOUNT_KEYWORDS = ['تخفیف', 'کسورات', 'کسر'];
+const TAX_KEYWORDS = ['مالیات', 'ارزش افزوده', 'عوارض'];
+
+const INVOICE_HINT_KEYWORDS = [
+  'فاکتور',
+  'صورتحساب',
+  'تعداد',
+  'فی',
+  'جمع کل',
+  'مبلغ کل',
+  'قابل پرداخت',
+  'تومان',
+  'ریال',
+  'شرح کالا',
+  'نام کالا',
+  'تخفیف',
+  'مالیات',
+];
+
 const NON_ITEM_NOISE_KEYWORDS = [
   'تلفن',
   'موبایل',
@@ -138,8 +181,6 @@ const NON_ITEM_NOISE_KEYWORDS = [
   'کد اقتصادی',
   'امضا',
   'مهر',
-  'تخفیف',
-  'مالیات',
   'حساب',
   'کارت',
   'شبا',
@@ -154,13 +195,17 @@ function median(values: number[]): number {
     : sorted[mid];
 }
 
+function hasMeaningfulLetters(text: string): boolean {
+  return /[\u0600-\u06FFa-zA-Z0-9]/.test(text);
+}
+
 function buildRowClusters(words: OcrWordBox[]): RowCluster[] {
   const validWords = words.filter((w) => {
     const clean = normalizePersianText(w.text);
-    if (!clean) return false;
+    if (!clean || !hasMeaningfulLetters(clean)) return false;
     const h = w.bbox.y1 - w.bbox.y0;
     const width = w.bbox.x1 - w.bbox.x0;
-    return h >= 6 && width >= 3 && w.confidence >= 18;
+    return h >= 6 && width >= 3 && w.confidence >= 15;
   });
 
   if (validWords.length === 0) return [];
@@ -205,10 +250,16 @@ function buildRowClusters(words: OcrWordBox[]): RowCluster[] {
     }
   }
 
-  // Sort clusters top-to-bottom; sort words inside each cluster RTL (right-to-left)
   clusters.sort((a, b) => a.cy - b.cy);
   for (const c of clusters) {
-    c.words.sort((a, b) => (b.bbox.x0 + b.bbox.x1) / 2 - (a.bbox.x0 + a.bbox.x1) / 2);
+    const lineJoined = c.words.map((w) => w.text).join(' ');
+    const hasPersian = /[\u0600-\u06FF]/.test(lineJoined);
+    // RTL for Persian/mixed lines; LTR for pure English lines
+    c.words.sort((a, b) => {
+      const ax = (a.bbox.x0 + a.bbox.x1) / 2;
+      const bx = (b.bbox.x0 + b.bbox.x1) / 2;
+      return hasPersian ? bx - ax : ax - bx;
+    });
   }
 
   return clusters;
@@ -265,19 +316,22 @@ function detectHeaderAnchors(clusters: RowCluster[]): {
 }
 
 function clusterToBox(
-  cluster: RowCluster,
+  words: OcrWordBox[],
   imgW: number,
   imgH: number
 ): BoundingBoxPct {
-  const x0 = Math.min(...cluster.words.map((w) => w.bbox.x0));
-  const x1 = Math.max(...cluster.words.map((w) => w.bbox.x1));
+  const x0 = Math.min(...words.map((w) => w.bbox.x0));
+  const y0 = Math.min(...words.map((w) => w.bbox.y0));
+  const x1 = Math.max(...words.map((w) => w.bbox.x1));
+  const y1 = Math.max(...words.map((w) => w.bbox.y1));
+
   const padX = imgW * 0.015;
-  const padY = Math.max(4, (cluster.y1 - cluster.y0) * 0.18);
+  const padY = Math.max(4, (y1 - y0) * 0.18);
 
   const clampedLeft = Math.max(0, x0 - padX);
-  const clampedTop = Math.max(0, cluster.y0 - padY);
+  const clampedTop = Math.max(0, y0 - padY);
   const clampedRight = Math.min(imgW, x1 + padX);
-  const clampedBottom = Math.min(imgH, cluster.y1 + padY);
+  const clampedBottom = Math.min(imgH, y1 + padY);
 
   return {
     leftPct: (clampedLeft / imgW) * 100,
@@ -295,34 +349,28 @@ function buildItemSpeech(
   totalPrice: number | null,
   currency: 'تومان' | 'ریال'
 ): string {
-  const sentences: string[] = [`نام کالا: ${name}.`];
+  const parts: string[] = [`نام کالا ${name}`];
 
   if (quantity !== null) {
     const unitWord = unitLabel || 'عدد';
-    sentences.push(`تعداد: ${numberToPersianWords(quantity)} ${unitWord}.`);
+    parts.push(`تعداد ${numberToPersianWords(quantity)} ${unitWord}`);
   }
 
   if (unitPrice !== null) {
-    const perUnit = unitLabel ? `هر ${unitLabel}` : 'هر واحد';
-    sentences.push(
-      `قیمت ${perUnit}: ${numberToPersianWords(unitPrice)} ${currency}.`
-    );
+    parts.push(`قیمت واحد ${numberToPersianWords(unitPrice)} ${currency}`);
   }
 
   if (totalPrice !== null) {
-    sentences.push(
-      `جمع این کالا: ${numberToPersianWords(totalPrice)} ${currency}.`
-    );
+    parts.push(`مبلغ کل ${numberToPersianWords(totalPrice)} ${currency}`);
   }
 
-  return sentences.join(' ');
+  return parts.join('، ') + '.';
 }
 
 function isTotalRowText(normalizedLine: string, rowIdx: number, totalRows: number): boolean {
   if (TOTAL_KEYWORDS.some((kw) => normalizedLine.includes(kw))) {
     return true;
   }
-  // Bottom third "جمع" or "مجموع" without "جمع ردیف"
   if (
     rowIdx >= Math.floor(totalRows * 0.55) &&
     (normalizedLine.includes('جمع') || normalizedLine.includes('مجموع')) &&
@@ -333,29 +381,128 @@ function isTotalRowText(normalizedLine: string, rowIdx: number, totalRows: numbe
   return false;
 }
 
-export function parseInvoiceFromOcrWords(
+function buildParagraphs(
+  clusters: RowCluster[],
+  imgW: number,
+  imgH: number
+): ParsedParagraph[] {
+  if (clusters.length === 0) return [];
+
+  const lineHeights = clusters.map((c) => c.y1 - c.y0);
+  const medLineH = Math.max(14, median(lineHeights));
+  const paraGapThreshold = medLineH * 1.15;
+
+  const groups: RowCluster[][] = [];
+  let currentGroup: RowCluster[] = [clusters[0]];
+
+  for (let i = 1; i < clusters.length; i++) {
+    const prev = clusters[i - 1];
+    const curr = clusters[i];
+    const verticalGap = curr.y0 - prev.y1;
+
+    if (verticalGap > paraGapThreshold) {
+      groups.push(currentGroup);
+      currentGroup = [curr];
+    } else {
+      currentGroup.push(curr);
+    }
+  }
+  groups.push(currentGroup);
+
+  const paragraphs: ParsedParagraph[] = [];
+
+  groups.forEach((group, idx) => {
+    const lines = group.map((cluster) =>
+      cluster.words
+        .map((w) => w.text.trim())
+        .filter(Boolean)
+        .join(' ')
+    );
+    const text = lines.join(' ').replace(/\s+/g, ' ').trim();
+    if (!text || !hasMeaningfulLetters(text)) return;
+
+    const allWords = group.flatMap((g) => g.words);
+    const avgConf =
+      allWords.reduce((s, w) => s + w.confidence, 0) / Math.max(1, allWords.length);
+
+    const sentences = text
+      .split(/(?<=[.!؟؛\n])\s+/)
+      .map((s) => s.trim())
+      .filter(Boolean);
+
+    paragraphs.push({
+      id: `para-${idx + 1}`,
+      index: paragraphs.length + 1,
+      text,
+      sentences: sentences.length > 0 ? sentences : [text],
+      box: clusterToBox(allWords, imgW, imgH),
+      confidence: avgConf,
+      hasPersian: /[\u0600-\u06FF]/.test(text),
+      hasEnglish: /[a-zA-Z]/.test(text),
+    });
+  });
+
+  return paragraphs;
+}
+
+export function parseDocumentFromOcrWords(
   words: OcrWordBox[],
   imgW: number,
-  imgH: number,
-  rawText: string
-): ParsedInvoiceResult {
+  imgH: number
+): ParsedDocumentResult {
   const clusters = buildRowClusters(words);
   const currency = detectCurrency(clusters);
 
   if (clusters.length === 0 || imgW <= 0 || imgH <= 0) {
     return {
+      documentType: 'text',
+      hasText: false,
       isClear: false,
-      unclearReason: 'متن واضحی در عکس پیدا نشد. لطفاً در نور کافی و بدون لرزش دوباره عکس بگیرید.',
+      isLikelyHandwritten: false,
+      averageConfidence: 0,
+      qualityWarning: null,
+      unclearReason:
+        'هیچ نوشته‌ای در تصویر پیدا نشد. لطفاً مطمئن شوید صفحه نوشته داخل کادر است و نور کافی دارد.',
       currency,
       items: [],
+      discount: null,
+      tax: null,
       grandTotal: null,
-      rawTextPreview: rawText.trim(),
+      paragraphs: [],
+      fullSentences: [],
+      fullText: '',
     };
   }
 
+  const allValidWords = clusters.flatMap((c) => c.words);
+  const averageConfidence =
+    allValidWords.reduce((sum, w) => sum + w.confidence, 0) /
+    Math.max(1, allValidWords.length);
+
+  // Build general paragraphs first so every readable document works
+  const paragraphs = buildParagraphs(clusters, imgW, imgH);
+  const fullText = paragraphs.map((p) => p.text).join('\n');
+  const fullSentences = paragraphs.flatMap((p) => p.sentences);
+
+  // Handwriting / low-quality detection heuristics
+  const wordHeights = allValidWords.map((w) => w.bbox.y1 - w.bbox.y0);
+  const medH = median(wordHeights);
+  const heightVarianceRatio =
+    medH > 0
+      ? wordHeights.filter((h) => Math.abs(h - medH) > medH * 0.55).length /
+        wordHeights.length
+      : 0;
+
+  const isLikelyHandwritten =
+    (averageConfidence >= 25 && averageConfidence < 58 && heightVarianceRatio > 0.35) ||
+    (averageConfidence >= 25 && averageConfidence < 48);
+
+  // Extract invoice structures
   const { headerIndex, anchors } = detectHeaderAnchors(clusters);
   const items: ParsedInvoiceItem[] = [];
-  let grandTotal: ParsedInvoiceTotal | null = null;
+  let discount: ParsedInvoiceSummaryField | null = null;
+  let tax: ParsedInvoiceSummaryField | null = null;
+  let grandTotal: ParsedInvoiceSummaryField | null = null;
 
   for (let idx = 0; idx < clusters.length; idx++) {
     if (idx <= headerIndex) continue;
@@ -370,14 +517,19 @@ export function parseInvoiceFromOcrWords(
     const fullLine = rowWordsNorm.map((x) => x.norm).join(' ').trim();
     if (!fullLine) continue;
 
-    // Skip obvious invoice metadata/header/footer noise lines unless they are total lines
     const isTotal = isTotalRowText(fullLine, idx, clusters.length);
+    const isDiscount = DISCOUNT_KEYWORDS.some((kw) => fullLine.includes(kw));
+    const isTax = TAX_KEYWORDS.some((kw) => fullLine.includes(kw));
 
-    if (!isTotal && NON_ITEM_NOISE_KEYWORDS.some((kw) => fullLine.includes(kw))) {
+    if (
+      !isTotal &&
+      !isDiscount &&
+      !isTax &&
+      NON_ITEM_NOISE_KEYWORDS.some((kw) => fullLine.includes(kw))
+    ) {
       continue;
     }
 
-    // Separate numeric tokens from Persian text tokens
     const numericTokens: { value: number; cx: number; conf: number }[] = [];
     const textTokens: { text: string; cx: number; conf: number }[] = [];
     let detectedUnit = '';
@@ -391,9 +543,10 @@ export function parseInvoiceFromOcrWords(
           conf: item.word.confidence,
         });
       } else {
-        // Check if token contains a clean unit word
-        const cleanedWord = item.norm.replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, '').trim();
-        if (!cleanedWord || cleanedWord.length < 1) continue;
+        const cleanedWord = item.norm
+          .replace(/[^\u0600-\u06FFa-zA-Z0-9\s]/g, '')
+          .trim();
+        if (!cleanedWord) continue;
 
         if (UNIT_WORDS.includes(cleanedWord) && !detectedUnit) {
           detectedUnit = cleanedWord;
@@ -413,44 +566,68 @@ export function parseInvoiceFromOcrWords(
     const avgRowConf =
       cluster.words.reduce((sum, w) => sum + w.confidence, 0) / cluster.words.length;
 
-    // 1) Handle Grand Total Row
-    if (isTotal && numericTokens.length > 0) {
-      // Pick the largest plausible monetary value (usually leftmost on RTL invoice)
-      const monetaryCandidates = numericTokens.filter((n) => n.value >= 100);
-      const chosen =
-        monetaryCandidates.length > 0
-          ? monetaryCandidates.reduce((best, cur) => (cur.value > best.value ? cur : best))
-          : numericTokens[numericTokens.length - 1];
+    const pickMonetary = () => {
+      const candidates = numericTokens.filter((n) => n.value >= 100);
+      return candidates.length > 0
+        ? candidates.reduce((best, cur) => (cur.value > best.value ? cur : best))
+        : numericTokens[numericTokens.length - 1];
+    };
 
-      if (chosen.conf >= 35 && chosen.value > 0) {
-        const box = clusterToBox(cluster, imgW, imgH);
-        const speechText = `مبلغ کل فاکتور: ${numberToPersianWords(chosen.value)} ${currency}.`;
-        grandTotal = {
+    if (isDiscount && numericTokens.length > 0 && !isTotal) {
+      const chosen = pickMonetary();
+      if (chosen.conf >= 30 && chosen.value > 0) {
+        discount = {
+          label: 'تخفیف',
           amount: chosen.value,
           currency,
           confidence: chosen.conf,
-          box,
-          speechText,
-          rawLine: fullLine,
+          box: clusterToBox(cluster.words, imgW, imgH),
+          speechText: `تخفیف فاکتور: ${numberToPersianWords(chosen.value)} ${currency}.`,
         };
       }
       continue;
     }
 
-    // 2) Handle Item Row
-    // Need at least one descriptive Persian word and at least one clear price/amount
-    const persianNameWords = textTokens
-      .filter((t) => /[\u0600-\u06FF]/.test(t.text))
-      .map((t) => t.text);
-
-    if (persianNameWords.length === 0 || numericTokens.length === 0) {
+    if (isTax && numericTokens.length > 0 && !isTotal) {
+      const chosen = pickMonetary();
+      if (chosen.conf >= 30 && chosen.value > 0) {
+        tax = {
+          label: 'مالیات',
+          amount: chosen.value,
+          currency,
+          confidence: chosen.conf,
+          box: clusterToBox(cluster.words, imgW, imgH),
+          speechText: `مالیات: ${numberToPersianWords(chosen.value)} ${currency}.`,
+        };
+      }
       continue;
     }
 
-    // Numeric tokens are sorted RTL (rightmost first -> leftmost last)
-    let workingNums = [...numericTokens];
+    if (isTotal && numericTokens.length > 0) {
+      const chosen = pickMonetary();
+      if (chosen.conf >= 32 && chosen.value > 0) {
+        grandTotal = {
+          label: 'جمع کل فاکتور',
+          amount: chosen.value,
+          currency,
+          confidence: chosen.conf,
+          box: clusterToBox(cluster.words, imgW, imgH),
+          speechText: `مبلغ کل فاکتور: ${numberToPersianWords(chosen.value)} ${currency}.`,
+        };
+      }
+      continue;
+    }
 
-    // Drop leading row index (ردیف ۱، ۲، ۳...) on the far right if >= 2 numbers remain
+    // Item row candidate
+    const nameWords = textTokens
+      .filter((t) => /[\u0600-\u06FFa-zA-Z]/.test(t.text))
+      .map((t) => t.text);
+
+    if (nameWords.length === 0 || numericTokens.length === 0) {
+      continue;
+    }
+
+    let workingNums = [...numericTokens];
     if (
       workingNums.length >= 3 &&
       workingNums[0].cx > imgW * 0.72 &&
@@ -472,23 +649,17 @@ export function parseInvoiceFromOcrWords(
       anchors.totalPriceX !== undefined &&
       workingNums.length >= 2
     ) {
-      // Assign using learned column X positions
       for (const n of workingNums) {
         const dQty = Math.abs(n.cx - anchors.qtyX);
         const dUnit = Math.abs(n.cx - anchors.unitPriceX);
         const dTot = Math.abs(n.cx - anchors.totalPriceX);
         const minD = Math.min(dQty, dUnit, dTot);
-        if (minD === dTot && totalPrice === null) {
-          totalPrice = n.value;
-        } else if (minD === dUnit && unitPrice === null) {
-          unitPrice = n.value;
-        } else if (minD === dQty && quantity === null && n.value <= 10000) {
-          quantity = n.value;
-        }
+        if (minD === dTot && totalPrice === null) totalPrice = n.value;
+        else if (minD === dUnit && unitPrice === null) unitPrice = n.value;
+        else if (minD === dQty && quantity === null && n.value <= 10000) quantity = n.value;
       }
     }
 
-    // Fallback or fill using standard RTL invoice column order: [qty, unitPrice, totalPrice]
     if (totalPrice === null && unitPrice === null && quantity === null) {
       if (workingNums.length >= 3) {
         const last = workingNums[workingNums.length - 1].value;
@@ -514,44 +685,23 @@ export function parseInvoiceFromOcrWords(
         } else {
           totalPrice = leftNum;
         }
-      } else if (workingNums.length === 1) {
-        if (workingNums[0].value >= 100) {
-          totalPrice = workingNums[0].value;
-        }
+      } else if (workingNums.length === 1 && workingNums[0].value >= 100) {
+        totalPrice = workingNums[0].value;
       }
     }
 
-    // Strict confidence & anti-guessing validation:
-    // Never invent an unread price; require at least one clear monetary figure with acceptable OCR confidence
     const hasReliableMoney =
-      (totalPrice !== null && totalPrice >= 50) || (unitPrice !== null && unitPrice >= 50);
+      (totalPrice !== null && totalPrice >= 50) ||
+      (unitPrice !== null && unitPrice >= 50);
 
-    if (!hasReliableMoney || avgRowConf < 32) {
+    if (!hasReliableMoney || avgRowConf < 30) {
       continue;
     }
 
-    // Cross-check arithmetic if all three exist; if wildly inconsistent and low-conf, reject rather than guess!
-    if (quantity !== null && unitPrice !== null && totalPrice !== null) {
-      const expected = quantity * unitPrice;
-      const ratio = expected > 0 ? totalPrice / expected : 1;
-      if ((ratio < 0.8 || ratio > 1.2) && avgRowConf < 50) {
-        continue;
-      }
-    }
-
-    const itemName = persianNameWords.join(' ').trim();
+    const itemName = nameWords.join(' ').trim();
     if (itemName.length < 2) continue;
 
     const rowIdx = items.length + 1;
-    const speechText = buildItemSpeech(
-      itemName,
-      quantity,
-      detectedUnit,
-      unitPrice,
-      totalPrice,
-      currency
-    );
-
     items.push({
       id: `row-${rowIdx}`,
       rowIndex: rowIdx,
@@ -562,51 +712,87 @@ export function parseInvoiceFromOcrWords(
       totalPrice,
       currency,
       confidence: avgRowConf,
-      box: clusterToBox(cluster, imgW, imgH),
-      speechText,
+      box: clusterToBox(cluster.words, imgW, imgH),
+      speechText: buildItemSpeech(
+        itemName,
+        quantity,
+        detectedUnit,
+        unitPrice,
+        totalPrice,
+        currency
+      ),
       rawLine: fullLine,
     });
   }
 
-  // Overall clarity validation:
-  // If we found neither valid item rows nor a reliable grand total, tell the user photo is unclear
-  if (items.length === 0 && !grandTotal) {
+  // Determine if document is an invoice vs general text
+  const normalizedFull = normalizePersianText(fullText);
+  const invoiceKeywordHits = INVOICE_HINT_KEYWORDS.filter((kw) =>
+    normalizedFull.includes(kw)
+  ).length;
+
+  const isInvoice =
+    (items.length >= 2) ||
+    (items.length >= 1 && (grandTotal !== null || headerIndex >= 0 || invoiceKeywordHits >= 2)) ||
+    (grandTotal !== null && invoiceKeywordHits >= 2);
+
+  // Overall image quality gate
+  const hasAnyReadableContent =
+    paragraphs.length > 0 && fullText.replace(/\s+/g, '').length >= 2;
+
+  if (!hasAnyReadableContent || averageConfidence < 24) {
     return {
+      documentType: isInvoice ? 'invoice' : 'text',
+      hasText: hasAnyReadableContent,
       isClear: false,
+      isLikelyHandwritten: false,
+      averageConfidence,
+      qualityWarning: null,
       unclearReason:
-        'عکس واضح نیست و قیمت ردیف‌ها با اطمینان خوانده نشد. لطفاً عکس صاف‌تر و پرنورتری از فاکتور بگیرید.',
+        'عکس تار یا کم‌نور است و متن با اطمینان خوانده نشد. لطفاً عکس صاف‌تر و روشن‌تری بگیرید.',
       currency,
       items: [],
+      discount: null,
+      tax: null,
       grandTotal: null,
-      rawTextPreview: rawText.trim(),
+      paragraphs: [],
+      fullSentences: [],
+      fullText: '',
     };
   }
 
-  // If items exist but average confidence across matched rows is too shaky
-  if (items.length > 0) {
-    const overallConf =
-      items.reduce((sum, item) => sum + item.confidence, 0) / items.length;
-    if (overallConf < 36) {
-      return {
-        isClear: false,
-        unclearReason:
-          'کیفیت متن در عکس کافی نیست. برای جلوگیری از خواندن عدد اشتباه، لطفاً دوباره عکس واضح‌تری بگیرید.',
-        currency,
-        items: [],
-        grandTotal: null,
-        rawTextPreview: rawText.trim(),
-      };
-    }
-  }
+  const qualityWarning = isLikelyHandwritten
+    ? 'توجه: این نوشته شبیه دست‌خط یا تصویر کم‌کیفیت است. تشخیص دست‌خط محدود است و احتمال اشتباه در برخی کلمات وجود دارد.'
+    : null;
 
   return {
+    documentType: isInvoice ? 'invoice' : 'text',
+    hasText: true,
     isClear: true,
+    isLikelyHandwritten,
+    averageConfidence,
+    qualityWarning,
     unclearReason: null,
     currency,
     items,
+    discount,
+    tax,
     grandTotal,
-    rawTextPreview: rawText.trim(),
+    paragraphs,
+    fullSentences,
+    fullText,
   };
+}
+
+export function buildFullInvoiceSpeechList(doc: ParsedDocumentResult): string[] {
+  const lines: string[] = [];
+  for (const item of doc.items) {
+    lines.push(item.speechText);
+  }
+  if (doc.discount) lines.push(doc.discount.speechText);
+  if (doc.tax) lines.push(doc.tax.speechText);
+  if (doc.grandTotal) lines.push(doc.grandTotal.speechText);
+  return lines;
 }
 
 export function formatAmountLabel(

@@ -1,6 +1,6 @@
 {
   "appId": "com.invoicevoice.reader",
-  "appName": "فاکتورخوان گویا",
+  "appName": "متن‌خوان گویا",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"

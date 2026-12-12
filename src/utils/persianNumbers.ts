@@ -51,12 +51,10 @@ export function parseStrictNumericToken(rawToken: string): number | null {
     return null;
   }
 
-  // Reject tokens with mixed Persian/Latin letters inside numbers (OCR garbage)
   if (/[^\d.,]/.test(normalized)) {
     return null;
   }
 
-  // Handle Persian invoice thousand separators written with dot (e.g. 1.500.000) or comma (1,500,000)
   const partsByDot = normalized.split('.');
   let cleanNumeric = normalized;
 
@@ -67,7 +65,6 @@ export function parseStrictNumericToken(rawToken: string): number | null {
     partsByDot[1].length === 3 &&
     !normalized.includes(',')
   ) {
-    // e.g. "25.000" on Iranian invoices means 25,000
     cleanNumeric = partsByDot[0] + partsByDot[1];
   }
 
@@ -166,13 +163,11 @@ export function numberToPersianWords(num: number): string {
   const rounded = Math.round(num);
   if (rounded === 0) return 'صفر';
 
-  // Handle decimals like 1.5 or 2.5
   if (Math.abs(num - rounded) >= 0.05) {
     const intPart = Math.floor(num);
     const fracStr = num.toFixed(2).replace(/0+$/, '').split('.')[1];
     if (fracStr === '5') {
-      const base = intPart === 0 ? 'نیم' : `${numberToPersianWords(intPart)} و نیم`;
-      return base;
+      return intPart === 0 ? 'نیم' : `${numberToPersianWords(intPart)} و نیم`;
     }
   }
 
@@ -192,4 +187,32 @@ export function numberToPersianWords(num: number): string {
   }
 
   return (num < 0 ? 'منفی ' : '') + chunks.join(' و ');
+}
+
+/**
+ * Converts standalone numbers and formatted prices inside general Persian text
+ * into natural spoken Persian words so TTS reads dates/amounts/counts clearly.
+ */
+export function preparePersianSpeechText(rawText: string): string {
+  const normalized = normalizeDigitsOnly(rawText);
+
+  // Convert formatted numbers/prices (like 2,500,000 or 1405 or 250.000) when surrounded by spaces/punctuation
+  return normalized.replace(/(^|[\s:()\-«»"'])(\d[\d,٬.٫]*)(?=$|[\s.,!؟؛:()\-«»"'])/g, (match, prefix, numToken) => {
+    // Preserve phone-like numbers starting with 0 and >= 7 digits as digit-by-digit
+    const rawDigits = numToken.replace(/[,٬.٫]/g, '');
+    if (rawDigits.startsWith('0') && rawDigits.length >= 7) {
+      const spokenDigits = rawDigits
+        .split('')
+        .map((d: string) => (d === '0' ? 'صفر' : ONES[Number(d)]))
+        .join(' ');
+      return `${prefix}${spokenDigits}`;
+    }
+
+    // Preserve slash dates separately (this regex avoids slashes)
+    const parsed = parseStrictNumericToken(numToken);
+    if (parsed !== null && parsed <= 999_999_999_999) {
+      return `${prefix}${numberToPersianWords(parsed)}`;
+    }
+    return match;
+  });
 }

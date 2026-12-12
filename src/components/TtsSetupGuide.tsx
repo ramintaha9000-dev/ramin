@@ -1,6 +1,9 @@
-import { Download, RefreshCw, Settings, Volume2, X } from 'lucide-react';
+import { AlertTriangle, Download, RefreshCw, Settings, Volume2, X } from 'lucide-react';
+import type { PersianVoiceStatus } from '../services/persianTts';
 
 interface TtsSetupGuideProps {
+  status: PersianVoiceStatus;
+  reason?: string;
   isNativeAndroid: boolean;
   onOpenInstall: () => void;
   onRecheck: () => void;
@@ -8,11 +11,15 @@ interface TtsSetupGuideProps {
 }
 
 export function TtsSetupGuide({
+  status,
+  reason,
   isNativeAndroid,
   onOpenInstall,
   onRecheck,
   onClose,
 }: TtsSetupGuideProps) {
+  const isUnsupported = status === 'unsupported';
+
   return (
     <div
       className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/60 p-4 backdrop-blur-sm"
@@ -23,15 +30,23 @@ export function TtsSetupGuide({
       <div className="w-full max-w-lg rounded-3xl bg-white p-6 shadow-2xl border border-slate-200">
         <div className="flex items-start justify-between gap-4 mb-4">
           <div className="flex items-center gap-3">
-            <div className="flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl bg-amber-100 text-amber-700">
-              <Volume2 className="h-8 w-8" />
+            <div
+              className={`flex h-14 w-14 shrink-0 items-center justify-center rounded-2xl ${
+                isUnsupported ? 'bg-red-100 text-red-700' : 'bg-amber-100 text-amber-700'
+              }`}
+            >
+              {isUnsupported ? (
+                <AlertTriangle className="h-8 w-8" />
+              ) : (
+                <Volume2 className="h-8 w-8" />
+              )}
             </div>
             <div>
               <h2 id="tts-guide-title" className="text-xl font-bold text-slate-900">
-                نصب صدای فارسی گوشی
+                {isUnsupported ? 'موتور گفتار فارسی در دسترس نیست' : 'نصب صدای فارسی گوشی'}
               </h2>
               <p className="text-sm text-slate-600 mt-0.5">
-                صدای فارسی روی این دستگاه پیدا نشد
+                {reason || 'صدای فارسی روی این دستگاه پیدا نشد'}
               </p>
             </div>
           </div>
@@ -49,19 +64,19 @@ export function TtsSetupGuide({
 
         <div className="rounded-2xl bg-slate-50 border border-slate-200 p-4 text-base leading-8 text-slate-800 space-y-2 mb-5">
           <p className="font-semibold text-slate-900">
-            برای اینکه برنامه با صدای فارسی فاکتور را بخواند، این مراحل رایگان را انجام دهید:
+            برای فعال کردن صدای فارسی روی گوشی اندروید (کاملاً رایگان):
           </p>
           <ol className="list-decimal pr-5 space-y-1.5 text-sm sm:text-base">
             <li>دکمه «باز کردن تنظیمات صدای فارسی» را لمس کنید.</li>
             <li>
-              در بخش داده‌های صوتی (Speech Services by Google)، زبان{' '}
+              در گوشی، موتور <strong>Speech Services by Google</strong> را انتخاب و داده صوتی زبان{' '}
               <strong className="text-teal-800">فارسی (ایران)</strong> را دانلود کنید.
             </li>
-            <li>سپس به برنامه برگردید و دکمه «بررسی دوباره» را بزنید.</li>
+            <li>سپس به برنامه برگردید و دکمه «بررسی دوباره صدا» را لمس کنید.</li>
           </ol>
           {!isNativeAndroid && (
             <p className="text-xs text-amber-800 bg-amber-50 border border-amber-200 rounded-xl p-3 mt-2">
-              شما در پیش‌نمایش مرورگر هستید. در نسخه اندروید، با زدن دکمه زیر صفحه نصب صدای فارسی گوشی مستقیماً باز می‌شود.
+              شما در مرورگر هستید. در نسخه اندروید، دکمه زیر مستقیماً صفحه نصب صدای فارسی گوشی را باز می‌کند. برنامه هرگز متن فارسی را با صدای انگلیسی نمی‌خواند.
             </p>
           )}
         </div>
@@ -87,14 +102,14 @@ export function TtsSetupGuide({
             <span>بررسی دوباره صدا</span>
           </button>
 
-          {!isNativeAndroid && onClose && (
+          {onClose && (
             <button
               type="button"
               onClick={onClose}
               className="flex min-h-[52px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-white px-5 py-3 text-base font-semibold text-slate-700 hover:bg-slate-50 active:scale-[0.98] transition"
             >
               <Settings className="h-5 w-5 shrink-0" />
-              <span>ادامه در مرورگر</span>
+              <span>ادامه بدون صدا (مشاهده متن)</span>
             </button>
           )}
         </div>
