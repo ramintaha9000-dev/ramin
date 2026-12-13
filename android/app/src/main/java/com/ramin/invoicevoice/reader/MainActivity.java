@@ -1,4 +1,4 @@
-﻿package com.ramin.invoicevoice.reader;
+package com.ramin.invoicevoice.reader;
 
 import com.getcapacitor.BridgeActivity;
 
