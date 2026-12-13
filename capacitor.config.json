@@ -1,6 +1,6 @@
-{
-  "appId": "com.invoicevoice.reader",
-  "appName": "متن‌خوان گویا",
+﻿{
+  "appId": "com.ramin.invoicevoice.reader",
+  "appName": "ظ…طھظ†â€Œط®ظˆط§ظ† ع¯ظˆغŒط§",
   "webDir": "dist",
   "server": {
     "androidScheme": "https"
@@ -9,3 +9,4 @@
     "allowMixedContent": false
   }
 }
+
