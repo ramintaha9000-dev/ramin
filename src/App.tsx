@@ -45,7 +45,7 @@ export default function App(){
   const snaps=balances.filter(b=>b.account===account).sort((a,b)=>new Date(b.date).getTime()-new Date(a.date).getTime());
   if(!snaps.length)return null;
   const snap=snaps[0];
-  const later=txs.filter(t=>t.account===account&&!t.pending&&new Date(t.date).getTime()>new Date(snap.date).getTime());
+  const later=txs.filter(t=>t.account===account&&(!t.pending||t.source==="sms")&&new Date(t.date).getTime()>new Date(snap.date).getTime());
   return snap.balance+later.reduce((sum,t)=>{if(t.type==="transfer")return sum+(t.balanceEffect==="credit"?t.amount:t.balanceEffect==="debit"?-t.amount:0);return sum+(t.type==="income"?t.amount:-t.amount)},0);
  };
  const selectedBalance=selectedAccount==="همه حساب‌ها"?null:currentBalance(selectedAccount);
