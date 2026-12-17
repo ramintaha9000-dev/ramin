@@ -26,7 +26,7 @@ jobs:
       - name: Accept Android licenses
         run: yes | sdkmanager --licenses >/dev/null 2>&1 || true
       - name: Install dependencies
-        run: npm install
+        run: npm install --no-audit --no-fund
       - name: Build web app
         run: npm run build
       - name: Sync Capacitor
