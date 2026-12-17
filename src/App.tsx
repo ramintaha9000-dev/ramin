@@ -36,7 +36,7 @@ export default function App() {
       for (const msg of messages) {
         const parsed=parseBankSms(msg.body); if (!parsed) continue;
         if ([...txs,...imported].some(t=>t.source==="sms" && t.rawSms===msg.body)) continue;
-        imported.push({id:crypto.randomUUID(),...parsed,category:"other",note:"نیازمند دسته‌بندی",account:"شخصی",essential:"unknown",source:"sms",date:new Date(msg.date||Date.now()).toISOString()});
+        imported.push({id:crypto.randomUUID(),...parsed,category:"other",note:"نیازمند دسته‌بندی",account:"شخصی",essential:"unknown",source:"sms",pending:true,date:new Date(msg.date||Date.now()).toISOString()});
       }
       if(imported.length){const next=[...imported,...txs];setTxs(next);saveTransactions(next);}
       setNotice(imported.length ? imported.length+" پیام بانکی برای بررسی وارد شد." : "پیام بانکی جدیدی برای ثبت پیدا نشد.");
@@ -44,8 +44,9 @@ export default function App() {
     finally { setSmsBusy(false); }
   };
   const removeTx=(id:string)=>{const next=txs.filter(t=>t.id!==id);setTxs(next);saveTransactions(next);};
+  const confirmTx=(id:string)=>{const next=txs.map(t=>t.id===id?{...t,pending:false}:t);setTxs(next);saveTransactions(next);};
   const filtered=txs.filter(t=>(t.note+" "+categoryName(t.category)+" "+t.account).includes(search));
-  const pending=txs.filter(t=>t.source==="sms" && t.note==="نیازمند دسته‌بندی").length;
+  const pending=txs.filter(t=>t.pending).length;
   const nav=[{id:"home" as Tab,label:"خانه",icon:Wallet},{id:"transactions" as Tab,label:"تراکنش‌ها",icon:Activity},{id:"reports" as Tab,label:"گزارش",icon:ChartNoAxesCombined},{id:"budget" as Tab,label:"بودجه",icon:Target},{id:"more" as Tab,label:"بیشتر",icon:House}];
 
   return <div className="min-h-screen pb-28">
@@ -71,7 +72,7 @@ export default function App() {
         {pending>0 && <button onClick={()=>setTab("transactions")} className="w-full rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-900 text-sm text-right"> {pending} تراکنش پیامکی منتظر دسته‌بندی است؛ برای تکمیل لمس کن.</button>}
         <section className="card p-4">
           <div className="flex items-center justify-between mb-4"><h2 className="font-black">آخرین تراکنش‌ها</h2><button onClick={()=>setTab("transactions")} className="text-teal-700 text-sm font-bold flex items-center">همه <ChevronLeft size={16}/></button></div>
-          {txs.length===0 ? <div className="py-8 text-center text-slate-500"><Wallet className="mx-auto mb-2 text-slate-300" size={35}/><p className="font-bold">هنوز تراکنشی ثبت نشده</p><p className="text-xs mt-1">اولین هزینه یا درآمدت را ثبت کن.</p></div> : txs.slice(0,5).map(t=><TransactionRow key={t.id} tx={t} onDelete={removeTx}/>)}
+          {txs.length===0 ? <div className="py-8 text-center text-slate-500"><Wallet className="mx-auto mb-2 text-slate-300" size={35}/><p className="font-bold">هنوز تراکنشی ثبت نشده</p><p className="text-xs mt-1">اولین هزینه یا درآمدت را ثبت کن.</p></div> : txs.slice(0,5).map(t=><TransactionRow key={t.id} tx={t} onDelete={removeTx} onConfirm={confirmTx}/>)}
         </section>
         <section className="card p-4"><h2 className="font-black mb-3">نمای کلی این ماه</h2><div className="space-y-3">{CATEGORIES.slice(0,5).map(c=>{const amount=monthTxs.filter(t=>t.type==="expense"&&t.category===c.id).reduce((s,t)=>s+t.amount,0);const pct=monthTotals.expenses?Math.min(100,amount/monthTotals.expenses*100):0;return <div key={c.id}><div className="flex justify-between text-sm mb-1"><span>{c.label}</span><b className="tabular">{money(amount)}</b></div><div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-teal-600 rounded-full" style={{width:pct+"%"}}/></div></div>})}</div></section>
       </>}
@@ -92,7 +93,7 @@ export default function App() {
 }
 
 function Metric({label,value,color}:{label:string;value:string;color:string}) { return <div className="flex justify-between gap-3 py-3 border-b last:border-0 border-slate-100"><span className="text-sm text-slate-500">{label}</span><strong className={"text-sm "+color}>{value}</strong></div>; }
-function TransactionRow({tx,onDelete}:{tx:Tx;onDelete:(id:string)=>void}) {
+function TransactionRow({tx,onDelete,onConfirm}:{tx:Tx;onDelete:(id:string)=>void;onConfirm:(id:string)=>void}) {
   const isExpense=tx.type==="expense"; const isIncome=tx.type==="income";
-  return <div className="flex items-center gap-3 py-3 border-b last:border-0 border-slate-100"><div className={"h-10 w-10 rounded-xl flex items-center justify-center "+(isExpense?"bg-rose-50 text-rose-600":isIncome?"bg-emerald-50 text-emerald-700":"bg-blue-50 text-blue-700")}>{isExpense?<ArrowDownLeft size={19}/>:<ArrowUpRight size={19}/>}</div><div className="min-w-0 flex-1"><div className="font-bold text-sm truncate">{tx.note||categoryName(tx.category)}</div><div className="text-xs text-slate-400 mt-1">{categoryName(tx.category)} · {tx.account} · {faDate(tx.date)}{tx.source==="sms"?" · پیامک":""}</div></div><div className="text-left"><div className={"font-black text-sm tabular "+(isExpense?"text-rose-700":isIncome?"text-emerald-700":"text-blue-700")}>{isExpense?"−":isIncome?"+":"↔"}{money(tx.amount)}</div><button onClick={()=>onDelete(tx.id)} className="text-[10px] text-slate-400 mt-1">حذف</button></div></div>;
+  return <div className="flex items-center gap-3 py-3 border-b last:border-0 border-slate-100"><div className={"h-10 w-10 rounded-xl flex items-center justify-center "+(isExpense?"bg-rose-50 text-rose-600":isIncome?"bg-emerald-50 text-emerald-700":"bg-blue-50 text-blue-700")}>{isExpense?<ArrowDownLeft size={19}/>:<ArrowUpRight size={19}/>}</div><div className="min-w-0 flex-1"><div className="font-bold text-sm truncate">{tx.note||categoryName(tx.category)}</div><div className="text-xs text-slate-400 mt-1">{categoryName(tx.category)} · {tx.account} · {faDate(tx.date)}{tx.source==="sms"?" · پیامک":""}</div></div><div className="text-left"><div className={"font-black text-sm tabular "+(isExpense?"text-rose-700":isIncome?"text-emerald-700":"text-blue-700")}>{isExpense?"−":isIncome?"+":"↔"}{money(tx.amount)}</div>{tx.pending && <button onClick={()=>onConfirm(tx.id)} className="text-[10px] text-emerald-700 font-bold mt-1 ml-2">تأیید تراکنش</button>}<button onClick={()=>onDelete(tx.id)} className="text-[10px] text-slate-400 mt-1">حذف</button></div></div>;
 }
