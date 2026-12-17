@@ -1,845 +1,97 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
-import { Capacitor } from '@capacitor/core';
-import {
-  AlertTriangle,
-  Camera,
-  Download,
-  Gauge,
-  HelpCircle,
-  History,
-  Image as ImageIcon,
-  Loader2,
-  Pause,
-  Play,
-  RotateCcw,
-  ShieldCheck,
-  Square,
-  Volume2,
-  VolumeX,
-} from 'lucide-react';
-import { DocumentViewer } from './components/DocumentViewer';
-import { HistoryDrawer } from './components/HistoryDrawer';
-import { ImageEditor } from './components/ImageEditor';
-import { TtsSetupGuide } from './components/TtsSetupGuide';
-import {
-  buildHistoryTitle,
-  clearAllHistory,
-  deleteHistoryEntry,
-  listHistoryEntries,
-  saveHistoryEntry,
-  updateHistoryEntryImage,
-  type HistoryEntry,
-} from './services/historyStorage';
-import {
-  captureInvoiceFromNativeCamera,
-  pickInvoiceFromNativeGallery,
-} from './services/imagePicker';
-import { runLocalDocumentOcr, type OcrProgressUpdate } from './services/localOcr';
-import {
-  checkPersianTtsSupport,
-  openAndroidTtsInstallSettings,
-  speechController,
-  type PersianVoiceStatus,
-  type SpeechQueueState,
-} from './services/persianTts';
-import {
-  buildFullInvoiceSpeechList,
-  type ParsedDocumentResult,
-} from './utils/documentParser';
-import {
-  decodeAndOrientPhoto,
-  preprocessDocumentImage,
-  type DecodedPhoto,
-  type ImageEditOptions,
-} from './utils/imagePreprocessor';
+import { useMemo, useState } from "react";
+import { Activity, ArrowDownLeft, ArrowUpRight, Bell, BriefcaseBusiness, CalendarDays, ChartNoAxesCombined, Check, ChevronLeft, CircleDollarSign, CreditCard, Download, House, Plus, Search, ShieldCheck, Smartphone, Target, Wallet, X } from "lucide-react";
+import { ACCOUNTS, CATEGORIES, digits, money, parseBankSms, summarize, type Tx } from "./lib/finance";
+import { exportBackup, loadTransactions, saveTransactions } from "./services/storage";
+import { isNative, readPendingSms, requestSmsAccess } from "./services/sms";
+
+type Tab = "home" | "transactions" | "reports" | "budget" | "more";
+const today = () => new Date().toISOString().slice(0,10);
+const faDate = (s:string) => new Intl.DateTimeFormat("fa-IR",{month:"short",day:"numeric"}).format(new Date(s));
+const categoryName = (id:string) => CATEGORIES.find(c=>c.id===id)?.label || "دسته‌بندی نشده";
 
 export default function App() {
-  const isNative = Capacitor.isNativePlatform();
-
-  const [voiceStatus, setVoiceStatus] = useState<PersianVoiceStatus>('checking');
-  const [voiceReason, setVoiceReason] = useState<string | undefined>(undefined);
-  const [showTtsGuide, setShowTtsGuide] = useState(false);
-
-  const [pendingPhoto, setPendingPhoto] = useState<DecodedPhoto | null>(null);
-  const [currentHistoryId, setCurrentHistoryId] = useState<string | null>(null);
-  const [documentImageSrc, setDocumentImageSrc] = useState<string | null>(null);
-  const [parsedDoc, setParsedDoc] = useState<ParsedDocumentResult | null>(null);
-  const [autoDeletePhotoAfterOcr, setAutoDeletePhotoAfterOcr] = useState(false);
-
-  const [isProcessing, setIsProcessing] = useState(false);
-  const [ocrProgress, setOcrProgress] = useState<OcrProgressUpdate>({
-    progress: 0,
-    label: '',
-  });
-  const [errorMessage, setErrorMessage] = useState<string | null>(null);
-
-  const [speechState, setSpeechState] = useState<SpeechQueueState>(() =>
-    speechController.getState()
-  );
-  const [rate, setRate] = useState<number>(() => speechController.getSettings().rate);
-  const [volume, setVolume] = useState<number>(() => speechController.getSettings().volume);
-  const [activeZoneId, setActiveZoneId] = useState<string | null>(null);
-  const [spokenCaption, setSpokenCaption] = useState<string | null>(null);
-
-  const [historyEntries, setHistoryEntries] = useState<HistoryEntry[]>([]);
-  const [showHistory, setShowHistory] = useState(false);
-
-  const welcomePlayedRef = useRef(false);
-  const cameraInputRef = useRef<HTMLInputElement | null>(null);
-  const galleryInputRef = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    return speechController.subscribe((next) => {
-      setSpeechState(next);
-      if (next.currentText) {
-        setSpokenCaption(next.currentText);
-      }
-      if (next.status === 'idle') {
-        setActiveZoneId(null);
-      }
-    });
-  }, []);
-
-  const refreshHistory = useCallback(async () => {
-    const items = await listHistoryEntries();
-    setHistoryEntries(items);
-  }, []);
-
-  const refreshTtsStatus = useCallback(async () => {
-    setVoiceStatus('checking');
-    const result = await checkPersianTtsSupport();
-    setVoiceStatus(result.status);
-    setVoiceReason(result.reason);
-    if (result.status === 'ready') {
-      setShowTtsGuide(false);
-    }
-    return result;
-  }, []);
-
-  useEffect(() => {
-    void refreshHistory();
-    void (async () => {
-      const ttsCheck = await refreshTtsStatus();
-      if (ttsCheck.status === 'ready' && !welcomePlayedRef.current) {
-        welcomePlayedRef.current = true;
-        const welcome =
-          'سلام! به برنامه خواندن متن خوش آمدید. دکمه سبز دوربین یا دکمه گالری را بزنید تا نوشته یا فاکتور را بخوانم.';
-        const res = await speechController.speakSingle(welcome);
-        if (res.ok) {
-          setSpokenCaption(welcome);
-        }
-      }
-    })();
-  }, [refreshHistory, refreshTtsStatus]);
-
-  const speakSafe = useCallback(
-    async (text: string, zoneId: string | null = null) => {
-      setActiveZoneId(zoneId);
-      setSpokenCaption(text);
-      const res = await speechController.speakSingle(text);
-      if (!res.ok) {
-        setActiveZoneId(null);
-        if (res.missingVoice) {
-          setShowTtsGuide(true);
-        } else if (res.error) {
-          setErrorMessage(res.error);
-        }
-      }
-    },
-    []
-  );
-
-  const speakListSafe = useCallback(
-    async (sentences: string[], startIndex = 0) => {
-      const res = await speechController.speakSentences(sentences, startIndex);
-      if (!res.ok) {
-        if (res.missingVoice) {
-          setShowTtsGuide(true);
-        } else if (res.error) {
-          setErrorMessage(res.error);
-        }
-      }
-    },
-    []
-  );
-
-  const announceError = useCallback(
-    async (message: string) => {
-      setErrorMessage(message);
-      setSpokenCaption(message);
-      if (voiceStatus === 'ready') {
-        await speechController.speakSingle(message);
-      }
-    },
-    [voiceStatus]
-  );
-
-  const loadSelectedSourceForEditing = useCallback(
-    async (source: File | string) => {
-      await speechController.stop();
-      setErrorMessage(null);
-      setSpokenCaption(null);
-      setIsProcessing(true);
-      setOcrProgress({ progress: 15, label: 'در حال آماده‌سازی تصویر...' });
-
-      try {
-        const decoded = await decodeAndOrientPhoto(source);
-        setPendingPhoto(decoded);
-        setParsedDoc(null);
-        setDocumentImageSrc(null);
-        setCurrentHistoryId(null);
-      } catch (err) {
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : 'خطا در باز کردن عکس. لطفاً عکس دیگری انتخاب کنید.';
-        await announceError(msg);
-      } finally {
-        setIsProcessing(false);
-      }
-    },
-    [announceError]
-  );
-
-  const handleConfirmImageEdits = useCallback(
-    async (editedUrl: string, edits: ImageEditOptions) => {
-      await speechController.stop();
-      setErrorMessage(null);
-      setPendingPhoto(null);
-      setParsedDoc(null);
-      setSpokenCaption(null);
-      setIsProcessing(true);
-      setOcrProgress({ progress: 8, label: 'حذف نویز و بهبود وضوح متن...' });
-
-      try {
-        const preprocessed = await preprocessDocumentImage(editedUrl, edits);
-        const keptDisplayUrl = autoDeletePhotoAfterOcr ? null : preprocessed.displayDataUrl;
-        setDocumentImageSrc(keptDisplayUrl);
-
-        const parsed = await runLocalDocumentOcr(preprocessed.ocrCanvas, (update) => {
-          setOcrProgress(update);
-        });
-
-        setParsedDoc(parsed);
-
-        if (!parsed.hasText || !parsed.isClear) {
-          const warn =
-            parsed.unclearReason ||
-            'متن داخل عکس واضح نیست. لطفاً دوباره در نور خوب عکس بگیرید.';
-          await announceError(warn);
-          return;
-        }
-
-        const entryId = `scan-${Date.now()}`;
-        setCurrentHistoryId(entryId);
-        await saveHistoryEntry({
-          id: entryId,
-          createdAt: Date.now(),
-          title: buildHistoryTitle(parsed),
-          documentType: parsed.documentType,
-          imageDataUrl: keptDisplayUrl,
-          parsed,
-        });
-        await refreshHistory();
-
-        if (parsed.qualityWarning && voiceStatus === 'ready') {
-          await speakSafe(parsed.qualityWarning, null);
-        }
-      } catch (err) {
-        const msg =
-          err instanceof Error && err.message
-            ? err.message
-            : 'خطا در خواندن عکس. لطفاً دوباره امتحان کنید.';
-        await announceError(msg);
-      } finally {
-        setIsProcessing(false);
-      }
-    },
-    [announceError, autoDeletePhotoAfterOcr, refreshHistory, speakSafe, voiceStatus]
-  );
-
-  const handleTakePhoto = async () => {
-    setErrorMessage(null);
-    if (isNative) {
-      try {
-        const dataUrl = await captureInvoiceFromNativeCamera();
-        if (dataUrl) {
-          await loadSelectedSourceForEditing(dataUrl);
-        }
-      } catch (err) {
-        await announceError(
-          err instanceof Error ? err.message : 'امکان باز کردن دوربین وجود ندارد.'
-        );
-      }
-      return;
-    }
-    cameraInputRef.current?.click();
+  const [txs,setTxs] = useState<Tx[]>(loadTransactions);
+  const [tab,setTab] = useState<Tab>("home");
+  const [showForm,setShowForm] = useState(false);
+  const [notice,setNotice] = useState("");
+  const [search,setSearch] = useState("");
+  const [smsBusy,setSmsBusy] = useState(false);
+  const [form,setForm] = useState({type:"expense" as Tx["type"],amount:"",category:"food",note:"",account:"شخصی",date:today(),essential:"unknown" as Tx["essential"]});
+  const totals = useMemo(()=>summarize(txs),[txs]);
+  const monthTxs = useMemo(()=>txs.filter(t=>t.date.slice(0,7)===today().slice(0,7)),[txs]);
+  const monthTotals = useMemo(()=>summarize(monthTxs),[monthTxs]);
+  const addTx = (item:Tx) => { const next=[item,...txs]; setTxs(next); saveTransactions(next); };
+  const saveForm = () => {
+    const amount=Number(digits(form.amount).replace(/[^\d]/g,""));
+    if (!amount || amount<1) { setNotice("مبلغ معتبر وارد کن."); return; }
+    addTx({id:crypto.randomUUID(),...form,amount,date:new Date(form.date+"T12:00:00").toISOString(),source:"manual"});
+    setShowForm(false); setForm({...form,amount:"",note:""}); setNotice("تراکنش ثبت شد.");
   };
-
-  const handlePickFromGallery = async () => {
-    setErrorMessage(null);
-    if (isNative) {
-      try {
-        const dataUrl = await pickInvoiceFromNativeGallery();
-        if (dataUrl) {
-          await loadSelectedSourceForEditing(dataUrl);
-        }
-      } catch (err) {
-        await announceError(
-          err instanceof Error ? err.message : 'امکان باز کردن گالری وجود ندارد.'
-        );
+  const importSms = async () => {
+    setSmsBusy(true); setNotice("");
+    try {
+      const permission=await requestSmsAccess();
+      if (!permission.granted) { setNotice(isNative ? "مجوز پیامک داده نشد. از تنظیمات برنامه اجازه پیامک را فعال کن." : "دریافت پیامک فقط داخل نسخه اندروید فعال می‌شود."); return; }
+      const messages=await readPendingSms(); let count=0;
+      for (const msg of messages) {
+        const parsed=parseBankSms(msg.body); if (!parsed) continue;
+        if (txs.some(t=>t.source==="sms" && t.rawSms===msg.body)) continue;
+        addTx({id:crypto.randomUUID(),...parsed,category:"other",note:"نیازمند دسته‌بندی",account:"شخصی",essential:"unknown",source:"sms",date:new Date(msg.date||Date.now()).toISOString()}); count++;
       }
-      return;
-    }
-    galleryInputRef.current?.click();
+      setNotice(count ? count+" پیام بانکی برای بررسی وارد شد." : "پیام بانکی جدیدی برای ثبت پیدا نشد.");
+    } catch { setNotice("خواندن پیامک‌ها انجام نشد. مجوز و تنظیمات گوشی را بررسی کن."); }
+    finally { setSmsBusy(false); }
   };
+  const removeTx=(id:string)=>{const next=txs.filter(t=>t.id!==id);setTxs(next);saveTransactions(next);};
+  const filtered=txs.filter(t=>(t.note+" "+categoryName(t.category)+" "+t.account).includes(search));
+  const pending=txs.filter(t=>t.source==="sms" && t.note==="نیازمند دسته‌بندی").length;
+  const nav=[{id:"home" as Tab,label:"خانه",icon:Wallet},{id:"transactions" as Tab,label:"تراکنش‌ها",icon:Activity},{id:"reports" as Tab,label:"گزارش",icon:ChartNoAxesCombined},{id:"budget" as Tab,label:"بودجه",icon:Target},{id:"more" as Tab,label:"بیشتر",icon:House}];
 
-  const handleFileInputChange = async (event: React.ChangeEvent<HTMLInputElement>) => {
-    const file = event.target.files?.[0];
-    event.target.value = '';
-    if (!file) return;
-    await loadSelectedSourceForEditing(file);
-  };
+  return <div className="min-h-screen pb-28">
+    <header className="bg-[#101b2d] text-white px-5 pt-5 pb-7 rounded-b-[30px]">
+      <div className="max-w-xl mx-auto flex items-center justify-between">
+        <div><div className="text-sm text-slate-300">مدیر مالی شخصی تو</div><h1 className="text-2xl font-black mt-1">پول‌یار</h1></div>
+        <div className="h-11 w-11 rounded-2xl bg-white/10 flex items-center justify-center"><CircleDollarSign size={25}/></div>
+      </div>
+      <div className="max-w-xl mx-auto mt-6 grid grid-cols-2 gap-3">
+        <div className="rounded-2xl bg-white/10 p-4"><div className="text-xs text-slate-300 flex items-center gap-1"><ArrowDownLeft size={15}/> هزینه این ماه</div><div className="font-black text-lg mt-2 tabular">{money(monthTotals.expenses)}</div></div>
+        <div className="rounded-2xl bg-emerald-500/20 p-4"><div className="text-xs text-emerald-100 flex items-center gap-1"><ArrowUpRight size={15}/> درآمد این ماه</div><div className="font-black text-lg mt-2 tabular">{money(monthTotals.income)}</div></div>
+      </div>
+      <div className="max-w-xl mx-auto flex justify-between items-center mt-4 text-sm"><span className="text-slate-300">مانده خالص ثبت‌شده</span><strong className="text-emerald-300 tabular">{money(monthTotals.balance)}</strong></div>
+    </header>
 
-  const handleClearImageOnly = async () => {
-    setDocumentImageSrc(null);
-    if (currentHistoryId) {
-      await updateHistoryEntryImage(currentHistoryId, null);
-      await refreshHistory();
-    }
-    await speakSafe('عکس از صفحه پاک شد اما متن آن برای شنیدن باقی ماند.');
-  };
-
-  const handleChangeRate = (nextRate: number) => {
-    setRate(nextRate);
-    speechController.setSettings({ rate: nextRate });
-  };
-
-  const handleChangeVolume = (nextVol: number) => {
-    setVolume(nextVol);
-    speechController.setSettings({ volume: nextVol });
-  };
-
-  const handleReadAllInvoice = () => {
-    if (!parsedDoc) return;
-    const list = buildFullInvoiceSpeechList(parsedDoc);
-    if (list.length === 0) {
-      void speakSafe(parsedDoc.fullText, null);
-      return;
-    }
-    void speakListSafe(list, 0);
-  };
-
-  const handleReadAllText = (startIndex = 0) => {
-    if (!parsedDoc) return;
-    const list =
-      parsedDoc.fullSentences.length > 0
-        ? parsedDoc.fullSentences
-        : [parsedDoc.fullText];
-    void speakListSafe(list, startIndex);
-  };
-
-  const handleOpenScreenGuide = () => {
-    if (pendingPhoto) {
-      void speakSafe(
-        'الان می‌توانید عکس را بچرخانید، برش بزنید و سپس دکمه سبز شروع خواندن متن را بزنید.'
-      );
-    } else if (parsedDoc) {
-      void speakSafe(
-        parsedDoc.documentType === 'invoice'
-          ? 'فاکتور آماده است. روی هر ردیف کالا بزنید تا قیمت و نام آن خوانده شود، یا دکمه سبز خواندن کل فاکتور را لمس کنید.'
-          : 'متن آماده است. روی هر بند یا جمله بزنید تا خوانده شود، یا دکمه سبز خواندن کل متن را بزنید.'
-      );
-    } else {
-      void speakSafe(
-        'برای خواندن نوشته یا فاکتور، دکمه بزرگ دوربین یا دکمه گالری را بزنید. تمام متن‌ها با صدای فارسی برای شما خوانده می‌شود.'
-      );
-    }
-  };
-
-  return (
-    <div className="min-h-screen flex flex-col bg-[#F8FAFC] text-slate-900">
-      <input
-        ref={cameraInputRef}
-        type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
-        capture="environment"
-        className="hidden"
-        onChange={handleFileInputChange}
-      />
-      <input
-        ref={galleryInputRef}
-        type="file"
-        accept="image/jpeg,image/jpg,image/png,image/webp"
-        className="hidden"
-        onChange={handleFileInputChange}
-      />
-
-      {/* Clean RTL Header */}
-      <header className="sticky top-0 z-30 bg-white/95 backdrop-blur-md border-b border-slate-200 px-3 sm:px-4 py-3">
-        <div className="mx-auto flex max-w-4xl items-center justify-between gap-2">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <img
-              src="./icon.svg"
-              alt="نشان برنامه"
-              className="h-10 w-10 rounded-xl shrink-0"
-            />
-            <h1 className="text-lg sm:text-2xl font-black tracking-tight text-slate-900 truncate">
-              متن‌خوان گویا
-            </h1>
-          </div>
-
-          <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={handleOpenScreenGuide}
-              className="flex min-h-[46px] items-center gap-1.5 rounded-xl bg-amber-100 border border-amber-300 px-3 py-2 text-sm font-extrabold text-amber-950 hover:bg-amber-200 active:scale-95 transition"
-              aria-label="راهنمای صوتی این صفحه"
-            >
-              <HelpCircle className="h-5 w-5 shrink-0" />
-              <span className="hidden xs:inline">راهنما</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => setShowHistory(true)}
-              className="flex min-h-[46px] items-center gap-1.5 rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm font-extrabold text-slate-900 hover:bg-slate-50 active:scale-95 transition"
-              aria-label="تاریخچه نوشته‌های قبلی"
-            >
-              <History className="h-5 w-5 text-teal-700 shrink-0" />
-              <span>تاریخچه</span>
-            </button>
-
-            {(voiceStatus === 'missing' || voiceStatus === 'unsupported') && (
-              <button
-                type="button"
-                onClick={() => setShowTtsGuide(true)}
-                className="flex min-h-[46px] items-center gap-1.5 rounded-xl bg-red-100 border border-red-300 px-3 py-2 text-sm font-extrabold text-red-900 hover:bg-red-200 transition"
-              >
-                <AlertTriangle className="h-4 w-4 shrink-0" />
-                <span className="hidden sm:inline">صدای فارسی</span>
-              </button>
-            )}
-
-            {!isNative && (
-              <a
-                href="/invoice-reader-android.zip"
-                download="invoice-reader-android.zip"
-                className="hidden md:inline-flex min-h-[46px] items-center gap-1.5 rounded-xl border border-slate-300 bg-slate-50 px-3 py-2 text-sm font-bold text-slate-800 hover:bg-slate-100 transition"
-              >
-                <Download className="h-4 w-4 shrink-0" />
-                <span>پروژه اندروید</span>
-              </a>
-            )}
-          </div>
+    <main className="max-w-xl mx-auto px-4 -mt-1 pt-5 space-y-5">
+      {notice && <div className="rounded-xl bg-teal-50 border border-teal-100 text-teal-900 p-3 text-sm flex justify-between gap-2"><span>{notice}</span><button onClick={()=>setNotice("")}><X size={17}/></button></div>}
+      {tab==="home" && <>
+        <div className="grid grid-cols-2 gap-3">
+          <button onClick={()=>setShowForm(true)} className="rounded-2xl bg-teal-700 text-white p-4 flex items-center justify-center gap-2 font-bold shadow-sm"><Plus size={20}/> ثبت تراکنش</button>
+          <button onClick={importSms} disabled={smsBusy} className="rounded-2xl bg-white border border-slate-200 p-4 flex items-center justify-center gap-2 font-bold text-slate-800"><Smartphone size={19}/>{smsBusy?"در حال بررسی":"بررسی پیامک بانک"}</button>
         </div>
-      </header>
+        {pending>0 && <button onClick={()=>setTab("transactions")} className="w-full rounded-xl bg-amber-50 border border-amber-200 p-3 text-amber-900 text-sm text-right"> {pending} تراکنش پیامکی منتظر دسته‌بندی است؛ برای تکمیل لمس کن.</button>}
+        <section className="card p-4">
+          <div className="flex items-center justify-between mb-4"><h2 className="font-black">آخرین تراکنش‌ها</h2><button onClick={()=>setTab("transactions")} className="text-teal-700 text-sm font-bold flex items-center">همه <ChevronLeft size={16}/></button></div>
+          {txs.length===0 ? <div className="py-8 text-center text-slate-500"><Wallet className="mx-auto mb-2 text-slate-300" size={35}/><p className="font-bold">هنوز تراکنشی ثبت نشده</p><p className="text-xs mt-1">اولین هزینه یا درآمدت را ثبت کن.</p></div> : txs.slice(0,5).map(t=><TransactionRow key={t.id} tx={t} onDelete={removeTx}/>)}
+        </section>
+        <section className="card p-4"><h2 className="font-black mb-3">نمای کلی این ماه</h2><div className="space-y-3">{CATEGORIES.slice(0,5).map(c=>{const amount=monthTxs.filter(t=>t.type==="expense"&&t.category===c.id).reduce((s,t)=>s+t.amount,0);const pct=monthTotals.expenses?Math.min(100,amount/monthTotals.expenses*100):0;return <div key={c.id}><div className="flex justify-between text-sm mb-1"><span>{c.label}</span><b className="tabular">{money(amount)}</b></div><div className="h-2 rounded-full bg-slate-100 overflow-hidden"><div className="h-full bg-teal-600 rounded-full" style={{width:pct+"%"}}/></div></div>})}</div></section>
+      </>}
 
-      {/* Main Content */}
-      <main className="mx-auto flex w-full max-w-4xl flex-1 flex-col gap-4 px-3.5 sm:px-4 py-4 pb-36">
-        {(voiceStatus === 'missing' || voiceStatus === 'unsupported') && !showTtsGuide && (
-          <button
-            type="button"
-            onClick={() => setShowTtsGuide(true)}
-            className="flex w-full items-center justify-between gap-3 rounded-2xl border-2 border-amber-400 bg-amber-50 p-4 text-right text-amber-950 shadow-xs hover:bg-amber-100 transition"
-          >
-            <div className="flex items-center gap-3">
-              <Volume2 className="h-7 w-7 shrink-0 text-amber-700" />
-              <div>
-                <div className="text-base font-extrabold">
-                  {voiceStatus === 'unsupported'
-                    ? 'موتور گفتار فارسی روی دستگاه فعال نیست'
-                    : 'صدای فارسی گوشی نصب نیست'}
-                </div>
-                <div className="text-sm text-amber-900">
-                  برای راهنمای نصب رایگان صدای فارسی، اینجا را لمس کنید
-                </div>
-              </div>
-            </div>
-          </button>
-        )}
+      {tab==="transactions" && <section className="card p-4"><div className="flex justify-between items-center mb-3"><h2 className="font-black text-lg">تراکنش‌ها</h2><button onClick={()=>setShowForm(true)} className="bg-teal-700 text-white rounded-xl p-2"><Plus size={20}/></button></div><div className="relative mb-3"><Search className="absolute right-3 top-3 text-slate-400" size={18}/><input className="field pr-10" placeholder="جست‌وجو در تراکنش‌ها" value={search} onChange={e=>setSearch(e.target.value)}/></div>{filtered.length?filtered.map(t=><TransactionRow key={t.id} tx={t} onDelete={removeTx}/>):<p className="text-center text-slate-500 py-8">تراکنشی پیدا نشد.</p>}</section>}
 
-        {errorMessage && (
-          <div
-            role="alert"
-            className="flex items-center justify-between gap-3 rounded-2xl border-2 border-red-300 bg-red-50 p-4 text-red-900"
-          >
-            <div className="flex items-center gap-3">
-              <AlertTriangle className="h-7 w-7 shrink-0 text-red-700" />
-              <p className="text-base font-bold leading-relaxed">{errorMessage}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => void speakSafe(errorMessage)}
-              className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-100 text-red-800 hover:bg-red-200 transition"
-              aria-label="شنیدن پیام خطا"
-            >
-              <Volume2 className="h-5 w-5" />
-            </button>
-          </div>
-        )}
+      {tab==="reports" && <section className="space-y-3"><div className="card p-4"><h2 className="font-black text-lg mb-4">گزارش ماه جاری</h2><Metric label="درآمد ثبت‌شده" value={money(monthTotals.income)} color="text-emerald-700"/><Metric label="هزینه ثبت‌شده" value={money(monthTotals.expenses)} color="text-rose-700"/><Metric label="مانده خالص" value={money(monthTotals.balance)} color="text-teal-700"/><Metric label="هزینه‌های غیرضروریِ علامت‌خورده" value={money(monthTotals.optional)} color="text-amber-700"/></div><div className="card p-4"><h3 className="font-black mb-2">تحلیل اولیه</h3><p className="text-sm leading-7 text-slate-600">{txs.length<3?"برای تحلیل قابل اتکا، چند تراکنش واقعی ثبت کن.":monthTotals.optional>0?"بخشی از هزینه‌ها به‌عنوان غیرضروری علامت خورده‌اند. بررسی کن کدام مورد را می‌توانی در ماه بعد کاهش بدهی.":"هنوز هزینه غیرضروری مشخصی علامت نخورده است. هنگام ثبت هزینه، میزان ضرورت را مشخص کن."}</p></div></section>}
 
-        {/* Start Screen */}
-        {!pendingPhoto && !parsedDoc && !isProcessing && (
-          <section className="flex flex-1 flex-col justify-center gap-4 py-2">
-            <div className="rounded-3xl border border-slate-200 bg-white p-6 text-center shadow-xs">
-              <div className="mx-auto mb-4 flex h-24 w-24 items-center justify-center rounded-3xl bg-teal-50 text-teal-700 border border-teal-100">
-                <Camera className="h-14 w-14" />
-              </div>
-              <h2 className="text-2xl sm:text-3xl font-black text-slate-900 mb-2">
-                از هر نوشته یا فاکتور عکس بگیرید
-              </h2>
-              <p className="text-base sm:text-lg text-slate-600 leading-relaxed max-w-lg mx-auto">
-                برنامه نوشته فارسی، فاکتور فروشگاه، برگه یا نامه را بدون نیاز به اینترنت می‌خواند و با صدای فارسی برایتان می‌گوید.
-              </p>
-            </div>
+      {tab==="budget" && <section className="card p-4"><h2 className="font-black text-lg mb-2">بودجه‌بندی</h2><p className="text-sm text-slate-500 leading-6">در نسخه بعدی سقف بودجه هر دسته، هشدار نزدیک‌شدن به سقف و مقایسه ماهانه اضافه می‌شود. فعلاً مخارج هر دسته را در نمای کلی خانه ببین.</p></section>}
 
-            {/* Huge Camera Button + Integrated Audio Guide */}
-            <div className="flex items-stretch gap-2">
-              <button
-                type="button"
-                onClick={handleTakePhoto}
-                className="flex min-h-[88px] flex-1 items-center justify-center gap-3 rounded-3xl bg-teal-700 px-5 py-5 text-xl sm:text-2xl font-black text-white shadow-md hover:bg-teal-800 active:scale-[0.98] transition"
-              >
-                <Camera className="h-9 w-9 shrink-0" />
-                <span>عکس گرفتن با دوربین</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void speakSafe(
-                    'دکمه سبز دوربین را بزنید تا مستقیم از فاکتور یا برگه نوشته عکس بگیرید.'
-                  )
-                }
-                className="flex w-16 shrink-0 items-center justify-center rounded-3xl bg-amber-100 border-2 border-amber-300 text-amber-900 hover:bg-amber-200 active:scale-95 transition"
-                aria-label="راهنمای صوتی دکمه دوربین"
-              >
-                <Volume2 className="h-7 w-7" />
-              </button>
-            </div>
+      {tab==="more" && <section className="space-y-3"><div className="card p-4"><h2 className="font-black text-lg mb-3">ابزارها و تنظیمات</h2><button onClick={()=>exportBackup(txs,[])} className="w-full flex items-center justify-between py-3 border-b border-slate-100"><span className="flex items-center gap-2"><Download size={18}/> پشتیبان‌گیری از اطلاعات</span><ChevronLeft size={17}/></button><button onClick={()=>setNotice("اطلاعات این نسخه روی همین گوشی ذخیره می‌شود.")} className="w-full flex items-center justify-between py-3 border-b border-slate-100"><span className="flex items-center gap-2"><ShieldCheck size={18}/> حریم خصوصی</span><ChevronLeft size={17}/></button><button onClick={()=>setNotice("نسخه اولیه پول‌یار؛ دریافت پیامک پس از اعطای مجوز اندروید فعال می‌شود.")} className="w-full flex items-center justify-between py-3"><span className="flex items-center gap-2"><Bell size={18}/> وضعیت پیامک بانکی</span><ChevronLeft size={17}/></button></div><div className="text-center text-xs text-slate-400">پول‌یار · نسخه آزمایشی ۰.۱</div></section>}
+    </main>
 
-            {/* Huge Gallery Button + Integrated Audio Guide */}
-            <div className="flex items-stretch gap-2">
-              <button
-                type="button"
-                onClick={handlePickFromGallery}
-                className="flex min-h-[78px] flex-1 items-center justify-center gap-3 rounded-3xl border-2 border-slate-300 bg-white px-5 py-4 text-xl font-extrabold text-slate-900 shadow-xs hover:bg-slate-50 active:scale-[0.98] transition"
-              >
-                <ImageIcon className="h-8 w-8 shrink-0 text-teal-700" />
-                <span>انتخاب عکس از گالری</span>
-              </button>
-              <button
-                type="button"
-                onClick={() =>
-                  void speakSafe(
-                    'دکمه گالری را بزنید تا یک عکس ذخیره‌شده در گوشی را انتخاب کنید.'
-                  )
-                }
-                className="flex w-16 shrink-0 items-center justify-center rounded-3xl bg-amber-100 border-2 border-amber-300 text-amber-900 hover:bg-amber-200 active:scale-95 transition"
-                aria-label="راهنمای صوتی دکمه گالری"
-              >
-                <Volume2 className="h-7 w-7" />
-              </button>
-            </div>
+    <nav className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom z-20"><div className="max-w-xl mx-auto grid grid-cols-5 px-2 pt-2">{nav.map(n=><button key={n.id} onClick={()=>setTab(n.id)} className={"flex flex-col items-center gap-1 py-2 text-[11px] font-bold "+(tab===n.id?"text-teal-700":"text-slate-400")}><n.icon size={21}/>{n.label}</button>)}</div></nav>
 
-            {/* Simple Privacy Toggle */}
-            <button
-              type="button"
-              onClick={() => setAutoDeletePhotoAfterOcr((v) => !v)}
-              className={`flex min-h-[56px] w-full items-center justify-between gap-3 rounded-2xl border px-4 py-3 text-right transition ${
-                autoDeletePhotoAfterOcr
-                  ? 'border-emerald-500 bg-emerald-50 text-emerald-950'
-                  : 'border-slate-200 bg-white text-slate-700'
-              }`}
-            >
-              <div className="flex items-center gap-2.5">
-                <ShieldCheck className="h-6 w-6 shrink-0 text-emerald-700" />
-                <span className="text-sm sm:text-base font-bold">
-                  پاک کردن خودکار عکس بلافاصله بعد از خواندن متن
-                </span>
-              </div>
-              <span className="text-sm font-black shrink-0">
-                {autoDeletePhotoAfterOcr ? 'روشن' : 'خاموش'}
-              </span>
-            </button>
+    {showForm && <div className="fixed inset-0 z-40 bg-slate-950/45 flex items-end sm:items-center justify-center p-0 sm:p-4"><div className="bg-white rounded-t-3xl sm:rounded-3xl w-full max-w-lg max-h-[92vh] overflow-y-auto p-5"><div className="flex justify-between items-center mb-4"><h2 className="text-xl font-black">ثبت تراکنش</h2><button onClick={()=>setShowForm(false)}><X/></button></div><div className="grid grid-cols-3 gap-2 mb-4">{(["expense","income","transfer"] as const).map(type=><button key={type} onClick={()=>setForm({...form,type})} className={"rounded-xl py-3 text-sm font-bold "+(form.type===type?"bg-teal-700 text-white":"bg-slate-100 text-slate-700")}>{type==="expense"?"هزینه":type==="income"?"درآمد":"انتقال"}</button>)}</div><label className="text-sm font-bold">مبلغ به تومان</label><input className="field mt-1 mb-3" inputMode="numeric" placeholder="مثلاً ۲۵۰۰۰۰" value={form.amount} onChange={e=>setForm({...form,amount:digits(e.target.value)})}/><label className="text-sm font-bold">دسته‌بندی</label><select className="field mt-1 mb-3" value={form.category} onChange={e=>setForm({...form,category:e.target.value})}>{CATEGORIES.map(c=><option key={c.id} value={c.id}>{c.label}</option>)}</select><label className="text-sm font-bold">حساب</label><select className="field mt-1 mb-3" value={form.account} onChange={e=>setForm({...form,account:e.target.value})}>{ACCOUNTS.map(a=><option key={a}>{a}</option>)}</select><label className="text-sm font-bold">توضیحات</label><input className="field mt-1 mb-3" placeholder="مثلاً خرید شام" value={form.note} onChange={e=>setForm({...form,note:e.target.value})}/><label className="text-sm font-bold">ضرورت هزینه</label><select className="field mt-1 mb-4" value={form.essential} onChange={e=>setForm({...form,essential:e.target.value as Tx["essential"]})}><option value="unknown">مشخص نشده</option><option value="essential">ضروری</option><option value="reducible">قابل کاهش</option><option value="optional">غیرضروری</option></select><button onClick={saveForm} className="w-full rounded-xl bg-teal-700 text-white py-4 font-black">ذخیره تراکنش</button></div></div>}
+  </div>;
+}
 
-            {!isNative && (
-              <a
-                href="/invoice-reader-android.zip"
-                download="invoice-reader-android.zip"
-                className="md:hidden flex min-h-[54px] w-full items-center justify-center gap-2 rounded-2xl border border-slate-300 bg-slate-100 px-4 py-3 text-base font-bold text-slate-800"
-              >
-                <Download className="h-5 w-5 shrink-0" />
-                <span>دانلود پروژه اندروید (ZIP)</span>
-              </a>
-            )}
-          </section>
-        )}
-
-        {/* Pre-OCR Crop / Rotate / Enhance Step */}
-        {pendingPhoto && !isProcessing && (
-          <ImageEditor
-            sourceUrl={pendingPhoto.dataUrl}
-            autoRotatedDeg={pendingPhoto.autoRotatedDeg}
-            onConfirm={(url, edits) => void handleConfirmImageEdits(url, edits)}
-            onRepick={() => {
-              setPendingPhoto(null);
-            }}
-            onSpeakGuide={(txt) => void speakSafe(txt)}
-          />
-        )}
-
-        {/* OCR Progress Screen */}
-        {isProcessing && (
-          <section className="flex flex-col items-center justify-center gap-5 rounded-3xl border border-slate-200 bg-white p-8 text-center shadow-sm">
-            <Loader2 className="h-16 w-16 animate-spin text-teal-700" />
-            <div className="space-y-2 w-full max-w-md">
-              <h2 className="text-xl sm:text-2xl font-black text-slate-900">
-                {ocrProgress.label || 'در حال خواندن متن...'}
-              </h2>
-              <div className="h-4 w-full overflow-hidden rounded-full bg-slate-200">
-                <div
-                  className="h-full rounded-full bg-teal-700 transition-all duration-300"
-                  style={{ width: `${ocrProgress.progress}%` }}
-                />
-              </div>
-              <p className="text-sm text-slate-500">
-                پردازش به‌صورت کامل داخل گوشی و بدون اینترنت انجام می‌شود
-              </p>
-            </div>
-          </section>
-        )}
-
-        {/* Live Spoken Caption + Speech Controls (Speed, Volume, Pause/Resume, Repeat) */}
-        {parsedDoc && !isProcessing && (
-          <section className="flex flex-col gap-3">
-            {spokenCaption && (
-              <div className="rounded-2xl border-2 border-amber-400 bg-amber-50 px-4 py-3 shadow-xs">
-                <div className="flex items-start gap-2.5">
-                  <Volume2
-                    className={`h-6 w-6 shrink-0 mt-0.5 ${
-                      speechState.status === 'speaking'
-                        ? 'text-amber-700 animate-pulse'
-                        : 'text-amber-800'
-                    }`}
-                  />
-                  <p className="text-base sm:text-lg font-bold leading-relaxed text-slate-900">
-                    {spokenCaption}
-                  </p>
-                </div>
-              </div>
-            )}
-
-            {/* Audio Playback & Speed/Volume Control Panel */}
-            <div className="rounded-2xl border border-slate-200 bg-white p-3 shadow-xs space-y-3">
-              <div className="grid grid-cols-3 gap-2">
-                {speechState.status === 'speaking' ? (
-                  <button
-                    type="button"
-                    onClick={() => void speechController.pause()}
-                    className="flex min-h-[54px] items-center justify-center gap-2 rounded-xl bg-amber-500 px-3 py-2 text-base font-black text-slate-950 hover:bg-amber-400 active:scale-95 transition"
-                  >
-                    <Pause className="h-5 w-5 shrink-0" />
-                    <span>مکث</span>
-                  </button>
-                ) : (
-                  <button
-                    type="button"
-                    onClick={() => void speechController.resume()}
-                    disabled={speechState.sentences.length === 0}
-                    className="flex min-h-[54px] items-center justify-center gap-2 rounded-xl bg-teal-700 px-3 py-2 text-base font-black text-white disabled:opacity-40 hover:bg-teal-800 active:scale-95 transition"
-                  >
-                    <Play className="h-5 w-5 shrink-0 fill-current" />
-                    <span>ادامه</span>
-                  </button>
-                )}
-
-                <button
-                  type="button"
-                  onClick={() => void speechController.repeat()}
-                  disabled={speechState.sentences.length === 0}
-                  className="flex min-h-[54px] items-center justify-center gap-2 rounded-xl border-2 border-slate-300 bg-white px-3 py-2 text-base font-extrabold text-slate-900 disabled:opacity-40 hover:bg-slate-50 active:scale-95 transition"
-                >
-                  <RotateCcw className="h-5 w-5 shrink-0 text-teal-700" />
-                  <span>تکرار</span>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => void speechController.stop()}
-                  className="flex min-h-[54px] items-center justify-center gap-2 rounded-xl bg-red-600 px-3 py-2 text-base font-black text-white hover:bg-red-700 active:scale-95 transition"
-                >
-                  <Square className="h-5 w-5 shrink-0 fill-current" />
-                  <span>توقف</span>
-                </button>
-              </div>
-
-              {/* Speed & Volume row */}
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-slate-100">
-                <div className="flex items-center gap-1.5">
-                  <Gauge className="h-5 w-5 text-slate-600 shrink-0" />
-                  <span className="text-xs sm:text-sm font-bold text-slate-700">سرعت:</span>
-                  {[
-                    { label: 'آهسته', val: 0.75 },
-                    { label: 'معمولی', val: 0.95 },
-                    { label: 'تند', val: 1.2 },
-                  ].map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      onClick={() => handleChangeRate(opt.val)}
-                      className={`min-h-[40px] rounded-xl px-2.5 py-1 text-xs sm:text-sm font-extrabold transition ${
-                        Math.abs(rate - opt.val) < 0.05
-                          ? 'bg-teal-700 text-white'
-                          : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-
-                <div className="flex items-center gap-1.5">
-                  <Volume2 className="h-5 w-5 text-slate-600 shrink-0" />
-                  <span className="text-xs sm:text-sm font-bold text-slate-700">صدا:</span>
-                  {[
-                    { label: 'کم', val: 0.45 },
-                    { label: 'متوسط', val: 0.75 },
-                    { label: 'بلند', val: 1.0 },
-                  ].map((opt) => (
-                    <button
-                      key={opt.val}
-                      type="button"
-                      onClick={() => handleChangeVolume(opt.val)}
-                      className={`min-h-[40px] rounded-xl px-2.5 py-1 text-xs sm:text-sm font-extrabold transition ${
-                        Math.abs(volume - opt.val) < 0.05
-                          ? 'bg-teal-700 text-white'
-                          : 'bg-slate-100 text-slate-800 hover:bg-slate-200'
-                      }`}
-                    >
-                      {opt.label}
-                    </button>
-                  ))}
-                </div>
-              </div>
-            </div>
-
-            {/* Unclear/Empty Image Retry Card */}
-            {!parsedDoc.isClear ? (
-              <div className="rounded-3xl border-2 border-red-400 bg-red-50 p-5 text-center shadow-xs space-y-4">
-                <AlertTriangle className="h-12 w-12 text-red-700 mx-auto" />
-                <h2 className="text-xl sm:text-2xl font-black text-red-950">
-                  {parsedDoc.hasText ? 'عکس واضح نیست' : 'متنی پیدا نشد'}
-                </h2>
-                <p className="text-base font-bold text-red-900 leading-relaxed">
-                  {parsedDoc.unclearReason}
-                </p>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                  <button
-                    type="button"
-                    onClick={handleTakePhoto}
-                    className="flex min-h-[64px] items-center justify-center gap-2 rounded-2xl bg-teal-700 px-4 py-3 text-lg font-black text-white hover:bg-teal-800 transition"
-                  >
-                    <Camera className="h-6 w-6" />
-                    <span>گرفتن عکس جدید</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={handlePickFromGallery}
-                    className="flex min-h-[64px] items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-4 py-3 text-lg font-extrabold text-slate-900 hover:bg-slate-50 transition"
-                  >
-                    <ImageIcon className="h-6 w-6 text-teal-700" />
-                    <span>انتخاب عکس دیگر</span>
-                  </button>
-                </div>
-              </div>
-            ) : (
-              <DocumentViewer
-                imageSrc={documentImageSrc}
-                parsed={parsedDoc}
-                activeZoneId={activeZoneId}
-                activeSentenceIndex={speechState.currentIndex}
-                isSpeaking={speechState.status === 'speaking'}
-                onSpeakSingle={(txt, zId) => void speakSafe(txt, zId)}
-                onReadAllInvoice={handleReadAllInvoice}
-                onReadAllText={handleReadAllText}
-                onClearImageOnly={() => void handleClearImageOnly()}
-                onSpeakGuide={(txt) => void speakSafe(txt)}
-              />
-            )}
-          </section>
-        )}
-      </main>
-
-      {/* Always-Accessible Bottom Thumb Zone */}
-      <footer className="fixed bottom-0 left-0 right-0 z-40 border-t border-slate-200 bg-white/95 backdrop-blur-md px-3 py-3 shadow-[0_-4px_20px_rgba(15,23,42,0.08)]">
-        <div className="mx-auto grid max-w-4xl grid-cols-3 gap-2.5">
-          <button
-            type="button"
-            onClick={() => void speechController.stop()}
-            className={`flex min-h-[64px] items-center justify-center gap-2 rounded-2xl px-3 py-3 text-base sm:text-lg font-black transition active:scale-[0.97] ${
-              speechState.status === 'speaking'
-                ? 'bg-red-600 text-white shadow-md hover:bg-red-700'
-                : 'bg-red-100 text-red-900 border border-red-300 hover:bg-red-200'
-            }`}
-          >
-            <VolumeX className="h-7 w-7 shrink-0" />
-            <span>توقف صدا</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleTakePhoto}
-            className="flex min-h-[64px] items-center justify-center gap-2 rounded-2xl bg-teal-700 px-3 py-3 text-base sm:text-lg font-black text-white shadow-sm hover:bg-teal-800 active:scale-[0.97] transition"
-          >
-            <Camera className="h-7 w-7 shrink-0" />
-            <span>{parsedDoc || pendingPhoto ? 'عکس جدید' : 'دوربین'}</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handlePickFromGallery}
-            className="flex min-h-[64px] items-center justify-center gap-2 rounded-2xl border-2 border-slate-300 bg-white px-3 py-3 text-base sm:text-lg font-extrabold text-slate-900 hover:bg-slate-50 active:scale-[0.97] transition"
-          >
-            <ImageIcon className="h-6 w-6 shrink-0 text-teal-700" />
-            <span>گالری</span>
-          </button>
-        </div>
-      </footer>
-
-      {showTtsGuide && (
-        <TtsSetupGuide
-          status={voiceStatus}
-          reason={voiceReason}
-          isNativeAndroid={isNative}
-          onOpenInstall={() => void openAndroidTtsInstallSettings()}
-          onRecheck={() => void refreshTtsStatus()}
-          onClose={() => setShowTtsGuide(false)}
-        />
-      )}
-
-      {showHistory && (
-        <HistoryDrawer
-          entries={historyEntries}
-          onSelect={(entry) => {
-            setShowHistory(false);
-            setPendingPhoto(null);
-            setCurrentHistoryId(entry.id);
-            setDocumentImageSrc(entry.imageDataUrl);
-            setParsedDoc(entry.parsed);
-            setErrorMessage(null);
-            void speakSafe(entry.title);
-          }}
-          onDeleteOne={(id) => {
-            void deleteHistoryEntry(id).then(refreshHistory);
-          }}
-          onClearAll={() => {
-            void clearAllHistory().then(refreshHistory);
-          }}
-          onClose={() => setShowHistory(false)}
-          onSpeakGuide={(txt) => void speakSafe(txt)}
-        />
-      )}
-    </div>
-  );
+function Metric({label,value,color}:{label:string;value:string;color:string}) { return <div className="flex justify-between gap-3 py-3 border-b last:border-0 border-slate-100"><span className="text-sm text-slate-500">{label}</span><strong className={"text-sm "+color}>{value}</strong></div>; }
+function TransactionRow({tx,onDelete}:{tx:Tx;onDelete:(id:string)=>void}) {
+  const isExpense=tx.type==="expense"; const isIncome=tx.type==="income";
+  return <div className="flex items-center gap-3 py-3 border-b last:border-0 border-slate-100"><div className={"h-10 w-10 rounded-xl flex items-center justify-center "+(isExpense?"bg-rose-50 text-rose-600":isIncome?"bg-emerald-50 text-emerald-700":"bg-blue-50 text-blue-700")}>{isExpense?<ArrowDownLeft size={19}/>:<ArrowUpRight size={19}/>}</div><div className="min-w-0 flex-1"><div className="font-bold text-sm truncate">{tx.note||categoryName(tx.category)}</div><div className="text-xs text-slate-400 mt-1">{categoryName(tx.category)} · {tx.account} · {faDate(tx.date)}{tx.source==="sms"?" · پیامک":""}</div></div><div className="text-left"><div className={"font-black text-sm tabular "+(isExpense?"text-rose-700":isIncome?"text-emerald-700":"text-blue-700")}>{isExpense?"−":isIncome?"+":"↔"}{money(tx.amount)}</div><button onClick={()=>onDelete(tx.id)} className="text-[10px] text-slate-400 mt-1">حذف</button></div></div>;
 }
