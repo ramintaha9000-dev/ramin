@@ -1,5 +1,5 @@
 import {Capacitor,registerPlugin} from "@capacitor/core";
-type SmsMessage={body:string;date:number;address?:string};
+export type SmsMessage={body:string;date:number;address?:string};
 type SmsInboxPlugin={requestAccess():Promise<{granted:boolean}>;readInbox():Promise<{messages:SmsMessage[]}>};
 const SmsInbox=registerPlugin<SmsInboxPlugin>("SmsInbox");
 export const isNative=Capacitor.isNativePlatform();
