@@ -12,3 +12,8 @@ button { cursor: pointer; }
 .field:focus { border-color: #278b79; box-shadow: 0 0 0 3px rgba(39,139,121,.12); }
 .tabular { font-variant-numeric: tabular-nums; }
 button:disabled { opacity: .45; cursor: not-allowed; }
+/* Distinct but coordinated action colors */
+.action-indigo { background:#4f46e5; color:#fff; }
+.action-violet { background:#7c3aed; color:#fff; }
+.action-emerald { background:#059669; color:#fff; }
+.action-rose { background:#e11d48; color:#fff; }

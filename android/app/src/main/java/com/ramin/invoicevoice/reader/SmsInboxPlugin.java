@@ -29,7 +29,7 @@ public class SmsInboxPlugin extends Plugin {
   try {
    c=getContext().getContentResolver().query(Uri.parse("content://sms/inbox"),new String[]{"address","body","date"},"",null,"date DESC");
    if(c!=null){int bodyCol=c.getColumnIndex("body"),dateCol=c.getColumnIndex("date"),addrCol=c.getColumnIndex("address");int count=0;
-    while(c.moveToNext()&&count<300){JSONObject o=new JSONObject();o.put("body",c.getString(bodyCol));o.put("date",c.getLong(dateCol));o.put("address",c.getString(addrCol));rows.put(o);count++;}
+    while(c.moveToNext()&&count<80){JSONObject o=new JSONObject();o.put("body",c.getString(bodyCol));o.put("date",c.getLong(dateCol));o.put("address",c.getString(addrCol));rows.put(o);count++;}
    }
    JSObject r=new JSObject();r.put("messages",rows);call.resolve(r);
   } catch(Exception e){call.reject("خواندن صندوق پیامک ممکن نشد",e);} finally{if(c!=null)c.close();}

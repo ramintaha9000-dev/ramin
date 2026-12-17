@@ -33,6 +33,8 @@ jobs:
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
       - name: Install dependencies
         run: npm install --no-audit --no-fund
+      - name: Remove unused invoice OCR payload
+        run: rm -rf public/ocr
       - name: Build web app
         run: npm run build
       - name: Sync Capacitor

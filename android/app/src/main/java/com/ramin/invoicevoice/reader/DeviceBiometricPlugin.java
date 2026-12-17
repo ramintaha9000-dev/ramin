@@ -1,5 +1,6 @@
 package com.ramin.invoicevoice.reader;
 
+import android.app.Activity;
 import androidx.biometric.BiometricManager;
 import androidx.biometric.BiometricPrompt;
 import androidx.core.content.ContextCompat;
@@ -15,52 +16,69 @@ import java.util.concurrent.Executor;
 
 @CapacitorPlugin(name = "DeviceBiometric")
 public class DeviceBiometricPlugin extends Plugin {
+    private static final int AUTHENTICATORS =
+        BiometricManager.Authenticators.BIOMETRIC_WEAK |
+        BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+
     @PluginMethod
     public void availability(PluginCall call) {
-        int result = BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);
-        JSObject ret = new JSObject();
-        ret.put("available", result == BiometricManager.BIOMETRIC_SUCCESS);
-        ret.put("reason", result);
-        call.resolve(ret);
+        try {
+            int result = BiometricManager.from(getContext()).canAuthenticate(AUTHENTICATORS);
+            JSObject ret = new JSObject();
+            ret.put("available", result == BiometricManager.BIOMETRIC_SUCCESS);
+            ret.put("reason", result);
+            call.resolve(ret);
+        } catch (Exception e) {
+            call.reject("بررسی قفل امن گوشی ممکن نشد.", "BIOMETRIC_CHECK_FAILED", e);
+        }
     }
 
     @PluginMethod
     public void authenticate(PluginCall call) {
-        int result = BiometricManager.from(getContext()).canAuthenticate(BiometricManager.Authenticators.BIOMETRIC_WEAK);
-        if (result != BiometricManager.BIOMETRIC_SUCCESS) {
-            call.reject("ورود بیومتریک روی این دستگاه در دسترس نیست.", "BIOMETRIC_UNAVAILABLE");
-            return;
+        try {
+            int result = BiometricManager.from(getContext()).canAuthenticate(AUTHENTICATORS);
+            if (result != BiometricManager.BIOMETRIC_SUCCESS) {
+                call.reject("قفل امن دستگاه برای تأیید در دسترس نیست.", "BIOMETRIC_UNAVAILABLE");
+                return;
+            }
+
+            Activity current = getActivity();
+            if (!(current instanceof FragmentActivity)) {
+                call.reject("صفحه امن اندروید در این لحظه قابل اجرا نیست.", "BIOMETRIC_ACTIVITY_UNAVAILABLE");
+                return;
+            }
+
+            Executor executor = ContextCompat.getMainExecutor(getContext());
+            BiometricPrompt prompt = new BiometricPrompt((FragmentActivity) current, executor,
+                new BiometricPrompt.AuthenticationCallback() {
+                    @Override
+                    public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult authResult) {
+                        JSObject ret = new JSObject();
+                        ret.put("success", true);
+                        call.resolve(ret);
+                    }
+
+                    @Override
+                    public void onAuthenticationError(int errorCode, CharSequence errString) {
+                        String message = errString == null ? "تأیید هویت انجام نشد." : errString.toString();
+                        call.reject(message, "BIOMETRIC_ERROR");
+                    }
+
+                    @Override
+                    public void onAuthenticationFailed() {
+                        // Android keeps the system prompt open for another attempt.
+                    }
+                });
+
+            BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
+                .setTitle("ورود به پول‌یار")
+                .setSubtitle("از روش امن فعال روی گوشی استفاده کن")
+                .setAllowedAuthenticators(AUTHENTICATORS)
+                .build();
+
+            prompt.authenticate(info);
+        } catch (Exception e) {
+            call.reject("باز کردن پنجره تأیید هویت ممکن نشد؛ با رمز پول‌یار وارد شو.", "BIOMETRIC_START_FAILED", e);
         }
-        FragmentActivity activity = (FragmentActivity) getActivity();
-        Executor executor = ContextCompat.getMainExecutor(getContext());
-        BiometricPrompt prompt = new BiometricPrompt(activity, executor, new BiometricPrompt.AuthenticationCallback() {
-            @Override
-            public void onAuthenticationSucceeded(BiometricPrompt.AuthenticationResult authResult) {
-                JSObject ret = new JSObject();
-                ret.put("success", true);
-                call.resolve(ret);
-            }
-
-            @Override
-            public void onAuthenticationError(int errorCode, CharSequence errString) {
-                if (errorCode == BiometricPrompt.ERROR_NEGATIVE_BUTTON || errorCode == BiometricPrompt.ERROR_USER_CANCELED || errorCode == BiometricPrompt.ERROR_CANCELED) {
-                    call.reject("ورود بیومتریک لغو شد.", "BIOMETRIC_CANCELLED");
-                } else {
-                    call.reject(errString == null ? "تأیید هویت انجام نشد." : errString.toString(), "BIOMETRIC_ERROR");
-                }
-            }
-
-            @Override
-            public void onAuthenticationFailed() {
-                // Keep the system prompt open so the user can try again.
-            }
-        });
-        BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
-            .setTitle("ورود به پول‌یار")
-            .setSubtitle("از اثر انگشت یا چهره ثبت‌شده در گوشی استفاده کن")
-            .setAllowedAuthenticators(BiometricManager.Authenticators.BIOMETRIC_WEAK)
-            .setNegativeButtonText("استفاده از رمز پول‌یار")
-            .build();
-        prompt.authenticate(info);
     }
 }
