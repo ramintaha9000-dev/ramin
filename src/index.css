@@ -1,26 +1,14 @@
 @import "tailwindcss";
 
-@layer base {
-  html {
-    direction: rtl;
-    font-family: "Vazirmatn", "IRANSans", "Segoe UI", Tahoma, system-ui, -apple-system, sans-serif;
-    -webkit-tap-highlight-color: transparent;
-  }
-
-  body {
-    background-color: #F8FAFC;
-    color: #0F172A;
-    overscroll-behavior-y: contain;
-  }
-}
-
-.tabular-nums {
-  font-variant-numeric: tabular-nums;
-}
-
-@media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after {
-    animation-duration: 0.01ms !important;
-    transition-duration: 0.01ms !important;
-  }
-}
+:root { font-family: Tahoma, "Segoe UI", sans-serif; color: #172033; background: #f4f6fa; font-synthesis: none; }
+* { box-sizing: border-box; }
+html { direction: rtl; background: #f4f6fa; -webkit-tap-highlight-color: transparent; }
+body { margin: 0; min-width: 320px; min-height: 100vh; background: #f4f6fa; }
+button, input, select, textarea { font: inherit; }
+button { cursor: pointer; }
+.safe-bottom { padding-bottom: max(1rem, env(safe-area-inset-bottom)); }
+.card { background: white; border: 1px solid #e8ecf3; border-radius: 22px; box-shadow: 0 5px 22px rgba(20,35,60,.045); }
+.field { width: 100%; border: 1px solid #dfe5ee; border-radius: 13px; padding: 12px 14px; background: #fff; outline: none; color: #172033; }
+.field:focus { border-color: #278b79; box-shadow: 0 0 0 3px rgba(39,139,121,.12); }
+.tabular { font-variant-numeric: tabular-nums; }
+button:disabled { opacity: .45; cursor: not-allowed; }
