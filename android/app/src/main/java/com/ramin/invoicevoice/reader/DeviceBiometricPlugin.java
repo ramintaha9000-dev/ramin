@@ -79,6 +79,7 @@ public class DeviceBiometricPlugin extends Plugin {
             BiometricPrompt.PromptInfo info = new BiometricPrompt.PromptInfo.Builder()
                 .setTitle("ورود به پول‌یار")
                 .setSubtitle("برای ورود، هویت خود را تأیید کن")
+                .setNegativeButtonText("ورود با رمز پول‌یار")
                 .setAllowedAuthenticators(AUTHENTICATORS)
                 .build();
             promptRef[0].authenticate(info);
