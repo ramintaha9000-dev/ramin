@@ -1,4 +1,4 @@
-import {useEffect,useMemo,useRef,useState} from "react";
+import {useEffect,useMemo,useRef,useState,type ChangeEvent} from "react";
 import {Activity,ArrowDownLeft,ArrowUpRight,Check,ChevronDown,CircleDollarSign,Download,House,Plus,Search,ShieldCheck,Smartphone,Target,Wallet,X,Sparkles,RefreshCw,TrendingUp,TrendingDown} from "lucide-react";
 import {ACCOUNTS,DEFAULT_CATEGORIES,digits,money,parseBankBalance,parseBankSms,summarize,type Tx,type Category,type BalanceSnapshot} from "./lib/finance";
 import {exportBackup,loadTransactions,saveTransactions} from "./services/storage";
@@ -104,7 +104,7 @@ export default function App(){
  const removeSmsSource=(address:string)=>{const next=smsSources.filter(s=>s.address!==address);setSmsSources(next);localStorage.setItem(SMS_SOURCES_KEY,JSON.stringify(next))};
  const addCategory=()=>{const label=newCategory.trim();if(!label)return;const id="custom_"+Date.now();const next=[...categories,{id,label}];setCategories(next);localStorage.setItem(CATEGORIES_KEY,JSON.stringify(next));setNewCategory("");setNotice("دسته‌بندی جدید اضافه شد.")};
  const changeAccount=(value:string)=>{setSelectedAccount(value);localStorage.setItem(ACCOUNT_KEY,value)};
- const restoreBackupFile=async(e:React.ChangeEvent<HTMLInputElement>)=>{
+ const restoreBackupFile=async(e:ChangeEvent<HTMLInputElement>)=>{
   const file=e.target.files?.[0];if(!file)return;
   try{
    const data=JSON.parse(await file.text());
