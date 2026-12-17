@@ -33,7 +33,7 @@ export default function App(){
  const [balances,setBalances]=useState<BalanceSnapshot[]>(()=>loadJson(BALANCES_KEY,[]));
  const [selectedAccount,setSelectedAccount]=useState(()=>localStorage.getItem(ACCOUNT_KEY)||"همه حساب‌ها");
  const [form,setForm]=useState({type:"expense" as Tx["type"],amount:"",category:"food",note:"",account:"نقدی",date:today(),essential:"unknown" as Tx["essential"]});
- const pending=txs.filter(t=>t.pending),idleTimer=useRef<ReturnType<typeof setTimeout>|null>(null),lastActivity=useRef(Date.now()),backgroundAt=useRef<number|null>(null);
+ const pending=txs.filter(t=>t.pending),idleTimer=useRef<ReturnType<typeof setTimeout>|null>(null),lastActivity=useRef(Date.now()),backgroundAt=useRef<number|null>(null),backupInput=useRef<HTMLInputElement|null>(null);
  const accountOptions=useMemo(()=>["همه حساب‌ها",...new Set([...ACCOUNTS,...smsSources.map(s=>s.label)])],[smsSources]);
  const accountTxs=useMemo(()=>selectedAccount==="همه حساب‌ها"?txs:txs.filter(t=>t.account===selectedAccount),[txs,selectedAccount]);
  const confirmed=useMemo(()=>accountTxs.filter(t=>!t.pending),[accountTxs]);
@@ -104,6 +104,22 @@ export default function App(){
  const removeSmsSource=(address:string)=>{const next=smsSources.filter(s=>s.address!==address);setSmsSources(next);localStorage.setItem(SMS_SOURCES_KEY,JSON.stringify(next))};
  const addCategory=()=>{const label=newCategory.trim();if(!label)return;const id="custom_"+Date.now();const next=[...categories,{id,label}];setCategories(next);localStorage.setItem(CATEGORIES_KEY,JSON.stringify(next));setNewCategory("");setNotice("دسته‌بندی جدید اضافه شد.")};
  const changeAccount=(value:string)=>{setSelectedAccount(value);localStorage.setItem(ACCOUNT_KEY,value)};
+ const restoreBackupFile=async(e:React.ChangeEvent<HTMLInputElement>)=>{
+  const file=e.target.files?.[0];if(!file)return;
+  try{
+   const data=JSON.parse(await file.text());
+   if(!data||!Array.isArray(data.transactions))throw new Error("invalid backup");
+   const restoredBalances=Array.isArray(data.balances)?data.balances:Array.isArray(data.extra)?data.extra:[];
+   const restoredSources=Array.isArray(data.smsSources)?data.smsSources:smsSources;
+   const restoredCategories=Array.isArray(data.categories)&&data.categories.length?data.categories:categories;
+   saveTxs(data.transactions);saveBalances(restoredBalances);
+   setSmsSources(restoredSources);localStorage.setItem(SMS_SOURCES_KEY,JSON.stringify(restoredSources));
+   setCategories(restoredCategories);localStorage.setItem(CATEGORIES_KEY,JSON.stringify(restoredCategories));
+   if(data.profile&&typeof data.profile==="object")persistProfile({...defaults,...data.profile});
+   changeAccount(typeof data.selectedAccount==="string"?data.selectedAccount:"همه حساب‌ها");
+   setNotice("پشتیبان با موفقیت بازیابی شد.");
+  }catch{setNotice("فایل پشتیبان معتبر نیست یا قابل خواندن نیست.")}finally{e.target.value=""}
+ };
  const nav=[["home","خانه",Wallet],["transactions","پیامک‌ها",Activity],["reports","گزارش",Target],["balance","موجودی کارت",CircleDollarSign],["more","بیشتر",House]] as const;
  if(lockMode!==null)return <LockScreen mode={lockMode} onCancel={()=>setLockMode("unlock")} onSuccess={()=>setLockMode(null)}/>;
  return <div className="min-h-screen pb-28">
@@ -129,7 +145,7 @@ export default function App(){
     <div className="card p-4"><div className="flex items-center justify-between mb-3"><h2 className="font-black text-lg">مدیریت منابع پیامکی</h2><button onClick={openSourcePicker} disabled={sourceBusy} className="rounded-xl bg-indigo-600 text-white px-3 py-2 text-xs font-bold">{sourceBusy?"در حال خواندن…":"افزودن منبع +"}</button></div><p className="text-xs text-slate-500 leading-6 mb-3">فرستنده پیامک بانک را یک‌بار از پیامک‌های واقعی گوشی انتخاب کن. تراکنش‌ها و موجودی هر بانک به حساب خودش وصل می‌شود.</p>{smsSources.length?smsSources.map(s=><div key={s.address} className="flex items-center justify-between py-2 border-t"><div><b className="text-sm">{s.label}</b><p className="text-xs text-slate-400" dir="ltr">{s.address}</p></div><button onClick={()=>removeSmsSource(s.address)} className="text-xs text-rose-600">حذف</button></div>):<p className="text-sm text-slate-400 py-2">هنوز منبع بانکی اضافه نکردی.</p>}</div>
     <div className="card p-4"><h2 className="font-black text-lg mb-3">دسته‌بندی‌ها</h2><div className="flex gap-2"><input className="field" placeholder="نام دسته‌بندی جدید" value={newCategory} onChange={e=>setNewCategory(e.target.value)}/><button onClick={addCategory} disabled={!newCategory.trim()} className="shrink-0 rounded-xl bg-teal-700 text-white px-4"><Plus/></button></div><div className="flex flex-wrap gap-2 mt-3">{categories.map(c=><span key={c.id} className="rounded-full bg-slate-100 px-3 py-2 text-xs">{c.label}</span>)}</div></div>
     <div className="card p-4"><h2 className="font-black text-lg mb-3">پروفایل پول‌یار</h2><label className="text-sm font-bold">اسمی که صدات کنم</label><input className="field mt-2 mb-3" value={profile.name} placeholder="مثلاً رامین" onChange={e=>persistProfile({...profile,name:e.target.value})}/><label className="text-sm font-bold">لحن برنامه</label><select className="field mt-2 mb-3" value={profile.tone} onChange={e=>persistProfile({...profile,tone:e.target.value as Profile["tone"]})}><option value="fun">شوخ‌طبع</option><option value="friendly">دوستانه</option><option value="formal">رسمی</option></select><div className="flex justify-between items-center py-3 border-t"><div><b className="text-sm">تلنگر روزانه</b><p className="text-xs text-slate-500">یادآوری روزانه با متن طنز متنوع</p></div><input type="checkbox" checked={profile.reminder} onChange={e=>persistProfile({...profile,reminder:e.target.checked})}/></div><label className="text-sm font-bold">ساعت دلخواه</label><input type="time" className="field mt-2" value={profile.reminderTime} onChange={e=>persistProfile({...profile,reminderTime:e.target.value})}/><label className="flex items-center gap-2 text-sm mt-3"><input type="checkbox" checked={profile.quiet} onChange={e=>persistProfile({...profile,quiet:e.target.checked})}/> سکوت شبانه ۲۲ تا ۸</label></div>
-    <div className="card p-4"><button onClick={()=>setLockMode("change")} className="w-full flex justify-between py-3"><span className="flex gap-2"><ShieldCheck/>تغییر رمز ورود</span><span>‹</span></button><button onClick={()=>exportBackup(txs,balances)} className="w-full flex justify-between py-3"><span className="flex gap-2"><Download/>پشتیبان‌گیری</span><span>‹</span></button><div className="text-center text-xs text-slate-400 mt-3">MoneyYar · نسخه آزمایشی ۰.۳</div></div>
+    <div className="card p-4"><button onClick={()=>setLockMode("change")} className="w-full flex justify-between py-3"><span className="flex gap-2"><ShieldCheck/>تغییر رمز ورود</span><span>‹</span></button><button onClick={()=>exportBackup(txs,balances)} className="w-full flex justify-between py-3"><span className="flex gap-2"><Download/>گرفتن نسخه پشتیبان</span><span>‹</span></button><button onClick={()=>backupInput.current?.click()} className="w-full flex justify-between py-3"><span className="flex gap-2"><RefreshCw/>بازیابی نسخه پشتیبان</span><span>‹</span></button><input ref={backupInput} type="file" accept="application/json,.json" className="hidden" onChange={restoreBackupFile}/><div className="text-center text-xs text-slate-400 mt-3">MoneyYar · نسخه آزمایشی ۰.۳</div></div>
    </section>}
   </main>
   <nav className="fixed bottom-0 inset-x-0 bg-white/95 backdrop-blur border-t border-slate-200 safe-bottom z-20"><div className="max-w-xl mx-auto grid grid-cols-5 px-2 pt-2">{nav.map(([id,label,Icon])=><button key={id} onClick={()=>setTab(id)} className={"flex flex-col items-center gap-1 py-2 text-[11px] font-bold "+(tab===id?"text-teal-700":"text-slate-400")}><Icon size={21}/>{label}</button>)}</div></nav>
