@@ -55,7 +55,7 @@ function Pending({t,save,confirm,edit}:{t:Tx;save:(p:Partial<Tx>)=>void;confirm:
 function LockScreen({mode,onCancel,onSuccess}:{mode:"setup"|"unlock"|"change";onCancel:()=>void;onSuccess:()=>void}){
  const [current,setCurrent]=useState(""),[pin,setPin]=useState(""),[again,setAgain]=useState(""),[error,setError]=useState(""),[busy,setBusy]=useState(false),[biometricAvailable,setBiometricAvailable]=useState(false),[bioBusy,setBioBusy]=useState(false);
  const setup=mode==="setup",change=mode==="change";
- useEffect(()=>{let active=true;if(mode!=="unlock"||!isNative)return;checkDeviceBiometric().then(r=>{if(active&&r.available){setBiometricAvailable(true);return authenticateDeviceBiometric().then(()=>{if(active)onSuccess()}).catch(()=>{})}}).catch(()=>{});return()=>{active=false}},[mode]);
+ useEffect(()=>{let active=true;if(mode!=="unlock"||!isNative)return;checkDeviceBiometric().then(r=>{if(active)setBiometricAvailable(!!r.available)}).catch(()=>{if(active)setBiometricAvailable(false)});return()=>{active=false}},[mode]);
  const unlockWithBiometric=async()=>{setBioBusy(true);setError("");try{await authenticateDeviceBiometric();onSuccess()}catch{setError("تأیید بیومتریک انجام نشد؛ می‌توانی رمز پول‌یار را وارد کنی.")}finally{setBioBusy(false)}};
  const submit=async()=>{setError("");if(!/^\d{4,8}$/.test(setup?pin:current)){setError("رمز باید ۴ تا ۸ رقم باشد.");return}
  setBusy(true);try{if(!setup){const old=readPin();if(!old||await pinHash(current,old.salt)!==old.hash){setError("رمز فعلی درست نیست.");return}}
