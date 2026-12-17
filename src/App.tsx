@@ -91,7 +91,7 @@ export default function App(){
     const parsed=parseBankSms(m.body);if(!parsed)continue;
     const smsKey=m.address+"|"+m.date+"|"+m.body;
     if(txs.some(t=>t.smsKey===smsKey)||added.some(t=>t.smsKey===smsKey))continue;
-    if(txs.some(t=>t.source==="sms"&&t.rawSms===m.body&&t.sourceAddress===m.address&&t.date===date))continue;
+    if(txs.some(t=>t.source==="sms"&&t.rawSms===m.body&&t.date===date&&(t.sourceAddress===m.address||(!t.sourceAddress&&t.account===source.label))))continue;
     added.push({id:crypto.randomUUID(),...parsed,category:"other",note:"",account:source.label,essential:"unknown",source:"sms",sourceAddress:m.address,smsKey,pending:true,date});
    }
    if(added.length)saveTxs([...added,...txs]);
