@@ -3,7 +3,7 @@ export type Tx = {
   note:string; account:string; date:string;
   essential:"unknown"|"essential"|"reducible"|"optional";
   source:"manual"|"sms"; rawSms?:string; pending?:boolean;
-  sourceAddress?:string; smsKey?:string; balanceAfter?:number;
+  sourceAddress?:string; smsKey?:string; balanceAfter?:number; balanceEffect?:"debit"|"credit";
 };
 export type Category={id:string;label:string};
 export type BalanceSnapshot={account:string;address:string;balance:number;date:string};
@@ -31,8 +31,9 @@ export function parseBankSms(body:string):Omit<Tx,"id"|"date"|"source"|"category
  const text=digits(body).replace(/[،٬]/g,",");
  if(!/(برداشت|خرید|واریز|دریافت|انتقال|کارت به کارت|پرداخت|کسر|وصول)/i.test(text))return null;
  const patterns=[
-  /(?:مبلغ|برداشت|خرید|واریز|دریافت|انتقال|پرداخت|کسر|وصول)\s*[:：]?\s*([0-9][0-9,\.\s]{2,})/i,
-  /([0-9][0-9,\.\s]{2,})\s*(?:ریال|تومان)/i
+  /(?:مبلغ|به مبلغ)\\s*[:：]?\\s*([0-9][0-9,]{3,})/i,
+  /(?:برداشت|خرید|واریز|دریافت|انتقال|پرداخت|کسر|وصول)[^0-9]{0,18}([0-9][0-9,]{3,})/i,
+  /([0-9][0-9,]{3,})\\s*(?:ریال|تومان)/i
  ];
  let amount:number|undefined;
  for(const p of patterns){const m=text.match(p);if(m){const n=numeric(m[1]);if(Number.isFinite(n)&&n>0){amount=n;break}}}
@@ -40,7 +41,7 @@ export function parseBankSms(body:string):Omit<Tx,"id"|"date"|"source"|"category
  const isIncome=/(واریز|دریافت|وصول)/.test(text);
  const isTransfer=/(انتقال|کارت به کارت)/.test(text);
  const balanceAfter=parseBankBalance(body)??undefined;
- return {type:isTransfer?"transfer":isIncome?"income":"expense",amount:rialToToman(amount,body),rawSms:body,balanceAfter};
+ return {type:isTransfer?"transfer":isIncome?"income":"expense",amount:rialToToman(amount,body),rawSms:body,balanceAfter,balanceEffect:isIncome?"credit":"debit"};
 }
 export function summarize(txs:Tx[]){
  const confirmed=txs.filter(t=>!t.pending);
