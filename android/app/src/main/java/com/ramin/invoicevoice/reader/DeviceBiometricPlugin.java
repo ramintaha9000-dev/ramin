@@ -15,9 +15,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
 
 @CapacitorPlugin(name = "DeviceBiometric")
 public class DeviceBiometricPlugin extends Plugin {
-    private static final int AUTHENTICATORS =
-        BiometricManager.Authenticators.BIOMETRIC_WEAK |
-        BiometricManager.Authenticators.DEVICE_CREDENTIAL;
+    private static final int AUTHENTICATORS = BiometricManager.Authenticators.BIOMETRIC_WEAK;
 
     @PluginMethod
     public void availability(PluginCall call) {
