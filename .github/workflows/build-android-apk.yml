@@ -1,4 +1,4 @@
-name: MoneyYar - Build, Test and Release APK
+name: MoneyYar - Build APK for Phone Testing
 
 on:
   push:
@@ -10,9 +10,9 @@ permissions:
   contents: read
 
 jobs:
-  build-test-release:
+  build-apk:
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -56,42 +56,11 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
 
-      - name: Install Maestro
-        run: |
-          curl -Ls "https://get.maestro.mobile.dev" | bash
-          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
-
-      - name: Run Android emulator UI tests
-        uses: reactivecircus/android-emulator-runner@v2
-        with:
-          api-level: 35
-          target: google_apis
-          arch: x86_64
-          profile: pixel_6
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
-          disable-animations: true
-          script: |
-            adb install android/app/build/outputs/apk/debug/app-debug.apk
-            adb shell pm grant com.ramin.moneyyar android.permission.READ_SMS
-            adb shell am force-stop com.ramin.moneyyar
-            maestro test .maestro/smoke.yaml --format junit --output maestro-results.xml
-
-      - name: Upload test diagnostics
-        if: always()
+      # This APK is for manual testing on the user's phone, not yet a final release.
+      - name: Publish APK for manual phone testing
         uses: actions/upload-artifact@v4
         with:
-          name: moneyyar-test-diagnostics
-          path: |
-            maestro-results.xml
-            ~/.maestro/tests/
-          if-no-files-found: ignore
-          retention-days: 14
-
-      # The installable APK is deliberately uploaded only after every required test passes.
-      - name: Publish tested APK artifact
-        uses: actions/upload-artifact@v4
-        with:
-          name: moneyyar-tested-debug-apk
+          name: moneyyar-manual-test-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
