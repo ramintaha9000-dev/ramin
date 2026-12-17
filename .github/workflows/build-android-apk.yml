@@ -6,6 +6,10 @@ on:
       - moneyyar
   workflow_dispatch:
 
+concurrency:
+  group: moneyyar-apk-${{ github.ref }}
+  cancel-in-progress: true
+
 permissions:
   contents: read
 
