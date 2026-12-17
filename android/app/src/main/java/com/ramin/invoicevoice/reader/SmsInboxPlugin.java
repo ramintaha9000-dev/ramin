@@ -11,11 +11,10 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 @CapacitorPlugin(name="SmsInbox", permissions={
  @Permission(alias="readSms", strings={Manifest.permission.READ_SMS}),
- @Permission(alias="receiveSms", strings={Manifest.permission.RECEIVE_SMS})
 })
 public class SmsInboxPlugin extends Plugin {
  @PluginMethod public void requestAccess(PluginCall call) {
-  if (getPermissionState("readSms") != PermissionState.GRANTED || getPermissionState("receiveSms") != PermissionState.GRANTED) {
+  if (getPermissionState("readSms") != PermissionState.GRANTED) {
    requestPermissionForAliases(new String[]{"readSms"}, call, "smsPerms");
   } else { JSObject r=new JSObject(); r.put("granted",true); call.resolve(r); }
  }
