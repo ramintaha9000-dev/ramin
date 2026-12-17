@@ -31,9 +31,9 @@ export function parseBankSms(body:string):Omit<Tx,"id"|"date"|"source"|"category
  const text=digits(body).replace(/[،٬]/g,",");
  if(!/(برداشت|خرید|واریز|دریافت|انتقال|کارت به کارت|پرداخت|کسر|وصول)/i.test(text))return null;
  const patterns=[
-  /(?:مبلغ|به مبلغ)\\s*[:：]?\\s*([0-9][0-9,]{3,})/i,
+  /(?:مبلغ|به مبلغ)\s*[:：]?\s*([0-9][0-9,]{3,})/i,
   /(?:برداشت|خرید|واریز|دریافت|انتقال|پرداخت|کسر|وصول)[^0-9]{0,18}([0-9][0-9,]{3,})/i,
-  /([0-9][0-9,]{3,})\\s*(?:ریال|تومان)/i
+  /([0-9][0-9,]{3,})\s*(?:ریال|تومان)/i
  ];
  let amount:number|undefined;
  for(const p of patterns){const m=text.match(p);if(m){const n=numeric(m[1]);if(Number.isFinite(n)&&n>0){amount=n;break}}}
