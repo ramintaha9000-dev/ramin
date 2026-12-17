@@ -32,13 +32,14 @@ export default function App() {
     try {
       const permission=await requestSmsAccess();
       if (!permission.granted) { setNotice(isNative ? "مجوز پیامک داده نشد. از تنظیمات برنامه اجازه پیامک را فعال کن." : "دریافت پیامک فقط داخل نسخه اندروید فعال می‌شود."); return; }
-      const messages=await readPendingSms(); let count=0;
+      const messages=await readPendingSms(); const imported:Tx[]=[];
       for (const msg of messages) {
         const parsed=parseBankSms(msg.body); if (!parsed) continue;
-        if (txs.some(t=>t.source==="sms" && t.rawSms===msg.body)) continue;
-        addTx({id:crypto.randomUUID(),...parsed,category:"other",note:"نیازمند دسته‌بندی",account:"شخصی",essential:"unknown",source:"sms",date:new Date(msg.date||Date.now()).toISOString()}); count++;
+        if ([...txs,...imported].some(t=>t.source==="sms" && t.rawSms===msg.body)) continue;
+        imported.push({id:crypto.randomUUID(),...parsed,category:"other",note:"نیازمند دسته‌بندی",account:"شخصی",essential:"unknown",source:"sms",date:new Date(msg.date||Date.now()).toISOString()});
       }
-      setNotice(count ? count+" پیام بانکی برای بررسی وارد شد." : "پیام بانکی جدیدی برای ثبت پیدا نشد.");
+      if(imported.length){const next=[...imported,...txs];setTxs(next);saveTransactions(next);}
+      setNotice(imported.length ? imported.length+" پیام بانکی برای بررسی وارد شد." : "پیام بانکی جدیدی برای ثبت پیدا نشد.");
     } catch { setNotice("خواندن پیامک‌ها انجام نشد. مجوز و تنظیمات گوشی را بررسی کن."); }
     finally { setSmsBusy(false); }
   };
