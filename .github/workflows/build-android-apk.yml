@@ -1,4 +1,4 @@
-name: Build MoneyYar Android APK
+name: MoneyYar - Build, Test and Release APK
 
 on:
   push:
@@ -6,21 +6,29 @@ on:
       - moneyyar
   workflow_dispatch:
 
+permissions:
+  contents: read
+
 jobs:
-  build-apk:
+  build-test-release:
     runs-on: ubuntu-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+
       - name: Setup Node.js
         uses: actions/setup-node@v4
         with:
           node-version: '22'
+          cache: npm
+
       - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: '21'
+
       - name: Install Android SDK packages
         shell: bash
         run: |
@@ -31,21 +39,59 @@ jobs:
           fi
           yes | "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --licenses >/dev/null 2>&1 || true
           "$SDKMANAGER" --sdk_root="$ANDROID_HOME" --install "platform-tools" "platforms;android-36" "build-tools;36.0.0"
+
       - name: Install dependencies
-        run: npm install --no-audit --no-fund
+        run: npm ci --no-audit --no-fund
+
       - name: Remove unused invoice OCR payload
         run: rm -rf public/ocr
-      - name: Build web app
+
+      - name: TypeScript and web production build
         run: npm run build
+
       - name: Sync Capacitor
         run: npx cap sync android
-      - name: Build APK
+
+      - name: Build debug APK
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
-      - name: Upload APK
+
+      - name: Install Maestro
+        run: |
+          curl -Ls "https://get.maestro.mobile.dev" | bash
+          echo "$HOME/.maestro/bin" >> "$GITHUB_PATH"
+
+      - name: Run Android emulator UI tests
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_6
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim
+          disable-animations: true
+          script: |
+            adb install android/app/build/outputs/apk/debug/app-debug.apk
+            adb shell pm grant com.ramin.moneyyar android.permission.READ_SMS
+            adb shell am force-stop com.ramin.moneyyar
+            maestro test .maestro/smoke.yaml --format junit --output maestro-results.xml
+
+      - name: Upload test diagnostics
+        if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: moneyyar-debug-apk
+          name: moneyyar-test-diagnostics
+          path: |
+            maestro-results.xml
+            ~/.maestro/tests/
+          if-no-files-found: ignore
+          retention-days: 14
+
+      # The installable APK is deliberately uploaded only after every required test passes.
+      - name: Publish tested APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: moneyyar-tested-debug-apk
           path: android/app/build/outputs/apk/debug/app-debug.apk
           if-no-files-found: error
           retention-days: 30
