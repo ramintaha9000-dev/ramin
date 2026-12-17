@@ -16,11 +16,11 @@ import org.json.JSONObject;
 public class SmsInboxPlugin extends Plugin {
  @PluginMethod public void requestAccess(PluginCall call) {
   if (getPermissionState("readSms") != PermissionState.GRANTED || getPermissionState("receiveSms") != PermissionState.GRANTED) {
-   requestPermissionForAliases(new String[]{"readSms","receiveSms"}, call, "smsPerms");
+   requestPermissionForAliases(new String[]{"readSms"}, call, "smsPerms");
   } else { JSObject r=new JSObject(); r.put("granted",true); call.resolve(r); }
  }
  @PermissionCallback private void smsPerms(PluginCall call) {
-  boolean ok=getPermissionState("readSms")==PermissionState.GRANTED && getPermissionState("receiveSms")==PermissionState.GRANTED;
+  boolean ok=getPermissionState("readSms")==PermissionState.GRANTED;
   JSObject r=new JSObject(); r.put("granted",ok); call.resolve(r);
  }
  @PluginMethod public void readInbox(PluginCall call) {
