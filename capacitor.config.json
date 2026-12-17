@@ -1,8 +1,6 @@
 {
   "appId": "com.ramin.moneyyar",
-  "appName": "پول‌یار",
+  "appName": "MoneyYar",
   "webDir": "dist",
-  "server": {
-    "androidScheme": "https"
-  }
+  "server": { "androidScheme": "https" }
 }
