@@ -22,7 +22,7 @@ const numeric=(s:string)=>Number(digits(s).replace(/[,.،٬\s]/g,""));
 const rialToToman=(n:number,body:string)=>/ریال/.test(body)&&!/تومان/.test(body)?Math.round(n/10):n;
 export function parseBankBalance(body:string):number|null{
  const text=digits(body).replace(/[،٬]/g,",");
- const m=text.match(/(?:موجودی|مانده)(?:\\s*(?:قابل\\s*برداشت|حساب|کارت|شما|فعلی))*\\s*[:：]?\\s*([0-9][0-9,\\.\\s]*)/i);
+ const m=text.match(/(?:موجودی|مانده)(?:\s*(?:قابل\s*برداشت|حساب|کارت|شما|فعلی))*\s*[:：]?\s*([0-9][0-9,\.\s]*)/i);
  if(!m)return null;
  const n=numeric(m[1]);
  return Number.isFinite(n)&&n>=0?rialToToman(n,body):null;
