@@ -18,7 +18,10 @@
     "react-dom": "^19.0.1",
     "vite": "^8.3.0",
     "@tailwindcss/vite": "^4.3.3",
-    "tailwindcss": "^4.3.3"
+    "tailwindcss": "^4.3.3",
+    "@capacitor/camera": "^8.0.0",
+    "@capacitor-community/text-to-speech": "^8.0.2",
+    "tesseract.js": "^7.0.0"
   },
   "devDependencies": {
     "@types/react": "^19.3.0",
