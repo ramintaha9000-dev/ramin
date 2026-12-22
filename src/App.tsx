@@ -50,7 +50,7 @@ export default function App(){
  };
  const selectedBalance=selectedAccount==="همه حساب‌ها"?null:currentBalance(selectedAccount);
 
- useEffect(()=>{localStorage.removeItem(LOCK_KEY)},[]);
+ // Keep the PIN hash across launches; clearing it here silently disabled the app lock.
 
  const persistProfile=(p:Profile)=>{setProfile(p);localStorage.setItem(PK,JSON.stringify(p))};
  const saveTxs=(next:Tx[])=>{setTxs(next);saveTransactions(next)};
