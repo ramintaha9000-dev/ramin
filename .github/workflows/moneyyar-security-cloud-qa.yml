@@ -13,7 +13,6 @@ on:
       build_run_id:
         description: "Successful MoneyYar build run ID containing the APK artifact"
         required: true
-        default: "51098999599"
         type: string
 
 permissions:
@@ -62,6 +61,8 @@ jobs:
 
       - name: Install and launch on Android cloud emulator
         uses: reactivecircus/android-emulator-runner@v2
+        env:
+          ANDROID_I_WANT_MY_TCG: "yes"
         with:
           api-level: 35
           target: google_apis
