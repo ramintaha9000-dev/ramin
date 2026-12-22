@@ -60,7 +60,7 @@ jobs:
         working-directory: android
         run: chmod +x gradlew && ./gradlew assembleDebug --no-daemon
 
-      # This APK is for manual testing on the user's phone, not yet a final release.
+      # This APK is for manual testing and automatic signature, manifest-permission, and cloud-emulator QA.
       - name: Publish APK for manual phone testing
         uses: actions/upload-artifact@v4
         with:
