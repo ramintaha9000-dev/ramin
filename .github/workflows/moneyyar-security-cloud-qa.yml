@@ -1,0 +1,96 @@
+name: MoneyYar - APK Security and Cloud Runtime QA
+
+on:
+  workflow_run:
+    workflows:
+      - MoneyYar - Build APK for Phone Testing
+    branches:
+      - moneyyar
+    types:
+      - completed
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  apk-audit-and-emulator:
+    if: github.event.workflow_run.conclusion == 'success'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - name: Download APK from the exact build run
+        uses: actions/download-artifact@v4
+        with:
+          name: moneyyar-manual-test-apk
+          path: artifacts
+          github-token: ${{ github.token }}
+          repository: ${{ github.repository }}
+          run-id: ${{ github.event.workflow_run.id }}
+
+      - name: Locate APK and prepare reports
+        shell: bash
+        run: |
+          set -euo pipefail
+          APK="$(find artifacts -type f -name '*.apk' -print -quit)"
+          test -n "$APK"
+          mkdir -p reports/apk
+          cp "$APK" reports/apk/moneyyar.apk
+          echo "APK_PATH=$PWD/reports/apk/moneyyar.apk" >> "$GITHUB_ENV"
+          sha256sum "$APK" | tee reports/apk/sha256.txt
+
+      - name: Verify APK signature and extract final manifest permissions
+        shell: bash
+        run: |
+          set -euo pipefail
+          BUILD_TOOLS="$(find "$ANDROID_HOME/build-tools" -mindepth 1 -maxdepth 1 -type d | sort -V | tail -n 1)"
+          test -x "$BUILD_TOOLS/apksigner"
+          test -x "$BUILD_TOOLS/aapt"
+          "$BUILD_TOOLS/apksigner" verify --verbose --print-certs "$APK_PATH" 2>&1 | tee reports/apk/signature-verification.txt
+          "$BUILD_TOOLS/aapt" dump permissions "$APK_PATH" 2>&1 | tee reports/apk/permissions.txt
+          "$BUILD_TOOLS/aapt" dump badging "$APK_PATH" 2>&1 | tee reports/apk/badging.txt
+          grep -q 'Verified using v1 scheme' reports/apk/signature-verification.txt || grep -q 'Verified using v2 scheme' reports/apk/signature-verification.txt || grep -q 'Verified using v3 scheme' reports/apk/signature-verification.txt
+          grep -q "package: name='com.ramin.moneyyar'" reports/apk/badging.txt
+
+      - name: Install and launch on Android cloud emulator
+        uses: reactivecircus/android-emulator-runner@v2
+        with:
+          api-level: 35
+          target: google_apis
+          arch: x86_64
+          profile: pixel_2
+          disable-animations: true
+          script: |
+            set -euo pipefail
+            mkdir -p reports/runtime
+            adb wait-for-device
+            for attempt in $(seq 1 60); do
+              booted="$(adb shell getprop sys.boot_completed 2>/dev/null | tr -d '\r')"
+              [ "$booted" = "1" ] && break
+              sleep 2
+            done
+            [ "${booted:-}" = "1" ]
+            adb shell getprop ro.build.version.sdk | tr -d '\r' > reports/runtime/android-api.txt
+            adb install -r "$APK_PATH" 2>&1 | tee reports/runtime/install.txt
+            adb logcat -c
+            adb shell monkey -p com.ramin.moneyyar 1 2>&1 | tee reports/runtime/launch.txt
+            sleep 25
+            adb shell pidof com.ramin.moneyyar > reports/runtime/app-pid.txt
+            adb shell uiautomator dump /sdcard/window.xml >/dev/null 2>&1 || true
+            adb pull /sdcard/window.xml reports/runtime/window.xml >/dev/null 2>&1 || true
+            adb exec-out screencap -p > reports/runtime/screenshot.png
+            adb logcat -d -v threadtime > reports/runtime/logcat.txt
+            if grep -E 'FATAL EXCEPTION.*com\.ramin\.moneyyar|Process: com\.ramin\.moneyyar|ANR in com\.ramin\.moneyyar' reports/runtime/logcat.txt > reports/runtime/crashes.txt; then
+              echo "App crash or ANR detected"
+              exit 1
+            fi
+            echo "PASS: APK installed and app process remained alive for 25 seconds" | tee reports/runtime/result.txt
+
+      - name: Upload complete APK and emulator evidence
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: moneyyar-v0.5.0-security-and-emulator-report
+          path: reports/
+          if-no-files-found: warn
+          retention-days: 30
