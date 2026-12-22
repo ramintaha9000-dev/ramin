@@ -33,7 +33,7 @@ jobs:
           path: artifacts
           github-token: ${{ github.token }}
           repository: ${{ github.repository }}
-          run-id: ${{ github.event.workflow_run.id }}
+          run-id: ${{ github.event.workflow_run.id || inputs.build_run_id }}
 
       - name: Locate APK and prepare reports
         shell: bash
