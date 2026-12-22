@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">MoneyYar</string>
-    <string name="title_activity_main">MoneyYar</string>
+    <string name="app_name">پول‌یار</string>
+    <string name="title_activity_main">پول‌یار</string>
     <string name="package_name">com.ramin.moneyyar</string>
     <string name="custom_url_scheme">com.ramin.moneyyar</string>
 </resources>
