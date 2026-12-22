@@ -8,6 +8,13 @@ on:
       - moneyyar
     types:
       - completed
+  workflow_dispatch:
+    inputs:
+      build_run_id:
+        description: "Successful MoneyYar build run ID containing the APK artifact"
+        required: true
+        default: "51098999599"
+        type: string
 
 permissions:
   actions: read
@@ -15,7 +22,7 @@ permissions:
 
 jobs:
   apk-audit-and-emulator:
-    if: github.event.workflow_run.conclusion == 'success'
+    if: github.event_name == 'workflow_dispatch' || github.event.workflow_run.conclusion == 'success'
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
