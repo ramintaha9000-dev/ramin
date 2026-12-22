@@ -51,6 +51,7 @@ jobs:
           "$BUILD_TOOLS/aapt" dump badging "$APK_PATH" 2>&1 | tee reports/apk/badging.txt
           grep -q 'Verified using v1 scheme' reports/apk/signature-verification.txt || grep -q 'Verified using v2 scheme' reports/apk/signature-verification.txt || grep -q 'Verified using v3 scheme' reports/apk/signature-verification.txt
           grep -q "package: name='com.ramin.moneyyar'" reports/apk/badging.txt
+          grep -q "versionName='0.5.0'" reports/apk/badging.txt
 
       - name: Install and launch on Android cloud emulator
         uses: reactivecircus/android-emulator-runner@v2
